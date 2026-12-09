@@ -14,7 +14,9 @@ public sealed class ExcelSheetSnapshotService
   internal static Action<int, int>? ShapeReadObserved;
   [ThreadStatic]
   internal static Action<int, int>? ShapeBoundsReadObserved;
-  private const int MaximumSnapshotCells = 250_000;
+  internal const int MaximumReadCells = 250_000;
+  private const int MaximumScopedCells = 2_000_000;
+  private const int MaximumScopedRows = 50_000;
   private const int NewFirstColumn = 3;
   private const int XlEdgeTop = 8;
   private const int XlEdgeBottom = 9;
@@ -301,22 +303,17 @@ public sealed class ExcelSheetSnapshotService
       var firstColumn = ReadInt(usedRange, "Column");
       var rowCount = ReadInt(usedRows, "Count");
       var columnCount = ReadInt(usedColumns, "Count");
-      var lastRow = checked(firstRow + rowCount - 1);
-      var lastColumn = checked(firstColumn + columnCount - 1);
-      if (firstRow < 1 || firstColumn < 1 ||
-        lastRow > ExcelWorksheetLimits.MaximumRow ||
-        lastColumn > ExcelWorksheetLimits.MaximumColumn ||
-        (long)rowCount * columnCount > MaximumSnapshotCells)
+      if (!IsValidUsedRange(firstRow, firstColumn, rowCount, columnCount))
       {
         return SheetSnapshotResult.Failed(
           resolvedName,
-          $"Worksheet UsedRange is too large or invalid for a safe snapshot ({rowCount:N0} x {columnCount:N0}).");
+          $"Worksheet UsedRange has invalid coordinates ({rowCount:N0} x {columnCount:N0}).");
       }
 
+      var lastRow = firstRow + rowCount - 1;
+      var lastColumn = firstColumn + columnCount - 1;
       var activeReference = new CellReference(ReadInt(activeCell, "Row"), ReadInt(activeCell, "Column"));
-      captureStage = "reading worksheet values and formulas";
-      var values = InvokeProperty(usedRange, "Value2");
-      var formulas = InvokeProperty(usedRange, "Formula");
+      captureStage = "checking for merged cells";
       var usedRangeHasNoMerges = TryGetProperty(usedRange, "MergeCells", out var mergeCells) &&
         mergeCells is not null &&
         mergeCells is not DBNull &&
@@ -327,27 +324,20 @@ public sealed class ExcelSheetSnapshotService
           resolvedName,
           $"シート {resolvedName} に結合セルがあるか、結合状態を確認できません。Evidenceシートでは結合セルを使用できません。");
       }
-      var comments = navigationOnly ? [] : ReadLinkedCells(worksheet, "Comments");
-      if (!navigationOnly)
-      {
-        comments.UnionWith(ReadLinkedCells(worksheet, "CommentsThreaded", optional: true));
-      }
-      var hyperlinks = navigationOnly ? [] : ReadLinkedCells(worksheet, "Hyperlinks");
+      // Ordinary sheets keep the two bulk reads. A large UsedRange (often
+      // caused by formatting) needs only A/B, the Side header, and one Case.
+      captureStage = "reading worksheet values and formulas";
+      var useBulkRead = (long)rowCount * columnCount <= MaximumReadCells;
+      var values = useBulkRead ? InvokeProperty(usedRange, "Value2") : null;
+      var formulas = useBulkRead ? InvokeProperty(usedRange, "Formula") : null;
       captureStage = "reading Case anchors";
-      var rawAnchors = ReadAnchors(
-        worksheet,
-        values,
-        formulas,
-        firstRow,
-        firstColumn,
-        rowCount,
-        columnCount,
-        lastColumn);
+      var rawAnchors = useBulkRead
+        ? ReadAnchors(values, formulas, firstRow, firstColumn, rowCount, columnCount)
+        : ReadScopedAnchors(worksheet, firstRow, lastRow, firstColumn, lastColumn);
       IReadOnlyList<CaseAnchorSignal> anchors = CaseAnchorNormalizer.Normalize(rawAnchors);
       var firstAnchorRow = anchors.Count == 0 ? Math.Max(firstRow, 1) : anchors[0].Row;
       captureStage = "reading ordered Side headers";
-      var sideHeaderColumns = ReadHeaderColumns(
-        values, firstAnchorRow - 1, firstRow, firstColumn, rowCount, columnCount, lastColumn);
+      var sideHeaderColumns = ReadSideHeader(firstAnchorRow - 1);
       if (sideHeaderColumns.Count == 0 && anchors.Count > 0)
       {
         var firstCase = $"{anchors[0].ColumnAValue}-{anchors[0].ColumnBValue}";
@@ -355,8 +345,7 @@ public sealed class ExcelSheetSnapshotService
           !string.IsNullOrWhiteSpace(anchor.ColumnAValue) &&
           CaseAnchorNormalizer.NormalizeCaseLabel($"{anchor.ColumnAValue}-{anchors[0].ColumnBValue}") == firstCase)?.Row;
         if (majorRow is { } row && row < firstAnchorRow)
-          sideHeaderColumns = ReadHeaderColumns(
-            values, row - 1, firstRow, firstColumn, rowCount, columnCount, lastColumn);
+          sideHeaderColumns = ReadSideHeader(row - 1);
       }
       var newHeaderColumns = sideHeaderColumns.Take(1).ToArray();
       var oldHeaderColumns = sideHeaderColumns.Skip(1).ToArray();
@@ -389,20 +378,27 @@ public sealed class ExcelSheetSnapshotService
       var currentCaseLastRow = Math.Min(nextAnchor?.Row - 1 ?? logicalLastRow, logicalLastRow);
 
       captureStage = "reading occupied cells";
-      var cells = navigationOnly
-        ? []
-        : ReadOccupiedCells(
-          values,
-          formulas,
-          comments,
-          hyperlinks,
-          firstRow,
-          firstColumn,
-          rowCount,
-          columnCount,
-          currentCaseFirstRow,
-          currentCaseLastRow,
-          observedLastColumn);
+      IReadOnlyList<SnapshotCell> cells = [];
+      if (!navigationOnly)
+      {
+        var occupancyFirstColumn = Math.Max(firstColumn, NewFirstColumn);
+        if (!useBulkRead && !IsSafeCaseRead(
+            currentCaseFirstRow, currentCaseLastRow, occupancyFirstColumn, observedLastColumn))
+        {
+          return SheetSnapshotResult.Failed(resolvedName,
+            $"CASEの範囲が大きすぎるため安全に画像を配置できません（{currentCaseFirstRow:N0}～{currentCaseLastRow:N0}行）。" +
+            "対象CASEの番号と、不要な行・列の書式で使用範囲が広がっていないかを確認してください。");
+        }
+
+        var comments = ReadLinkedCells(worksheet, "Comments");
+        comments.UnionWith(ReadLinkedCells(worksheet, "CommentsThreaded", optional: true));
+        var hyperlinks = ReadLinkedCells(worksheet, "Hyperlinks");
+        cells = useBulkRead
+          ? ReadOccupiedCells(values, formulas, comments, hyperlinks, firstRow, firstColumn, rowCount, columnCount,
+            currentCaseFirstRow, currentCaseLastRow, observedLastColumn)
+          : ReadScopedOccupancy(worksheet, comments, hyperlinks, currentCaseFirstRow, currentCaseLastRow,
+            occupancyFirstColumn, observedLastColumn);
+      }
       captureStage = "reading worksheet Shapes";
       // Adjacent CASE navigation depends on structure, not image occupancy.
       // Placement still reads every live boundary; only unrelated details are skipped.
@@ -453,6 +449,20 @@ public sealed class ExcelSheetSnapshotService
         ShapeScope = scopeShapes ? (currentCaseFirstRow, currentCaseLastRow) : null,
       };
       return new SheetSnapshotResult(true, snapshot, $"{resolvedName} のライブSnapshotを取得しました。");
+
+      IReadOnlyList<int> ReadSideHeader(int row)
+      {
+        if (useBulkRead)
+        {
+          return ReadHeaderColumns(values, row, firstRow, firstColumn, rowCount, columnCount, lastColumn);
+        }
+        var startColumn = Math.Max(firstColumn, NewFirstColumn);
+        return row < firstRow || row > lastRow || startColumn > lastColumn
+          ? []
+          : ReadRangeBlock(worksheet, row, row, startColumn, lastColumn, readFormulas: false,
+            (headerValues, _) => ReadHeaderColumns(headerValues, row, row, startColumn, 1,
+              lastColumn - startColumn + 1, lastColumn));
+      }
     }
     catch (Exception exception) when (IsAutomationFailure(exception))
     {
@@ -473,15 +483,77 @@ public sealed class ExcelSheetSnapshotService
     }
   }
 
+  internal static bool IsValidUsedRange(int firstRow, int firstColumn, int rowCount, int columnCount) =>
+    firstRow > 0 && firstColumn > 0 && rowCount > 0 && columnCount > 0 &&
+    (long)firstRow + rowCount - 1 <= ExcelWorksheetLimits.MaximumRow &&
+    (long)firstColumn + columnCount - 1 <= ExcelWorksheetLimits.MaximumColumn;
+
+  internal static bool IsSafeCaseRead(int firstRow, int lastRow, int firstColumn, int lastColumn)
+  {
+    var rows = lastRow - firstRow + 1;
+    var columns = Math.Max(0, lastColumn - firstColumn + 1);
+    return rows > 0 && rows <= MaximumScopedRows && (long)rows * columns <= MaximumScopedCells;
+  }
+
+  internal static IEnumerable<(int FirstRow, int LastRow)> EnumerateRowBatches(int firstRow, int lastRow, int columnCount)
+  {
+    var rowsPerBatch = MaximumReadCells / columnCount;
+    for (var row = firstRow; row <= lastRow; row += rowsPerBatch)
+    {
+      yield return (row, Math.Min(lastRow, row + rowsPerBatch - 1));
+    }
+  }
+
+  private static IReadOnlyList<CaseAnchorSignal> ReadScopedAnchors(
+    object worksheet, int firstRow, int lastRow, int firstColumn, int lastColumn)
+  {
+    var endColumn = Math.Min(2, lastColumn);
+    if (firstColumn > endColumn) return [];
+    var columns = endColumn - firstColumn + 1;
+    var anchors = new List<CaseAnchorSignal>();
+    foreach (var (start, end) in EnumerateRowBatches(firstRow, lastRow, columns))
+    {
+      anchors.AddRange(ReadRangeBlock(worksheet, start, end, firstColumn, endColumn, readFormulas: true,
+        (values, formulas) => ReadAnchors(values, formulas, start, firstColumn, end - start + 1, columns)));
+    }
+    return anchors;
+  }
+
+  internal static IReadOnlyList<SnapshotCell> ReadScopedOccupancy(
+    object worksheet, HashSet<(int Row, int Column)> comments, HashSet<(int Row, int Column)> hyperlinks,
+    int firstRow, int lastRow, int firstColumn, int lastColumn)
+  {
+    if (firstColumn > lastColumn) return [];
+    var columns = lastColumn - firstColumn + 1;
+    var cells = new List<SnapshotCell>();
+    foreach (var (start, end) in EnumerateRowBatches(firstRow, lastRow, columns))
+    {
+      cells.AddRange(ReadRangeBlock(worksheet, start, end, firstColumn, lastColumn, readFormulas: true,
+        (values, formulas) => ReadOccupiedCells(values, formulas, comments, hyperlinks, start, firstColumn,
+          end - start + 1, columns, start, end, lastColumn)));
+    }
+    return cells;
+  }
+
+  private static T ReadRangeBlock<T>(object worksheet, int firstRow, int lastRow, int firstColumn, int lastColumn,
+    bool readFormulas, Func<object?, object?, T> read)
+  {
+    var range = GetRequiredProperty(worksheet, "Range",
+      $"{ColumnName(firstColumn)}{firstRow}:{ColumnName(lastColumn)}{lastRow}");
+    try
+    {
+      return read(InvokeProperty(range, "Value2"), readFormulas ? InvokeProperty(range, "Formula") : null);
+    }
+    finally { ComRelease.Release(range); }
+  }
+
   private static IReadOnlyList<CaseAnchorSignal> ReadAnchors(
-    object worksheet,
     object? values,
     object? formulas,
     int firstRow,
     int firstColumn,
     int rowCount,
-    int columnCount,
-    int lastColumn)
+    int columnCount)
   {
     var result = new List<CaseAnchorSignal>();
     for (var row = firstRow; row < firstRow + rowCount; row++)
