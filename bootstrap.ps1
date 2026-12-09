@@ -1,11 +1,17 @@
 [CmdletBinding()]
 param(
     [switch]$Publish,
+    [switch]$NoBuild,
+    [ValidateSet('Unit', 'Excel', 'Performance')]
+    [string]$TestSuite = 'Unit',
     [ValidateSet('win-x64', 'win-x86')]
     [string]$Runtime = 'win-x64'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Publish -and ($NoBuild -or $TestSuite -ne 'Unit')) {
+    throw '-Publish requires a fresh build and the Unit suite.'
+}
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $solutionPath = Join-Path $projectRoot 'EvidenceCrafter.sln'
 $testProject = Join-Path $projectRoot 'tests\EvidenceCrafter.Tests\EvidenceCrafter.Tests.csproj'
@@ -19,14 +25,40 @@ try {
         throw "EvidenceCrafter requires .NET 9 SDK 9.0.304 or a compatible newer .NET 9 SDK. Detected: $sdkVersion"
     }
 
-    dotnet restore $solutionPath
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    if (-not $NoBuild) {
+        dotnet restore $solutionPath
+        if ($LASTEXITCODE -ne 0) { throw 'dotnet restore failed.' }
+        Write-Host ('Restore: {0:F1}s' -f $clock.Elapsed.TotalSeconds)
 
-    dotnet build $solutionPath --configuration Release --no-restore
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed.' }
+        $clock.Restart()
+        dotnet build $solutionPath --configuration Release --no-restore
+        if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed.' }
+        Write-Host ('Build: {0:F1}s' -f $clock.Elapsed.TotalSeconds)
+    }
 
-    dotnet test $testProject --configuration Release --no-build --filter 'TestCategory!=ExcelIntegration'
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet test failed.' }
+    $logging = @()
+    $filter = switch ($TestSuite) {
+        'Unit'        { 'TestCategory!=ExcelIntegration' }
+        'Excel'       { 'TestCategory=ExcelIntegration&TestCategory!=ExcelBenchmark' }
+        'Performance' { 'TestCategory=ExcelBenchmark|TestCategory=ExcelReadChecks' }
+    }
+    $previousTiming = $env:EVIDENCECRAFTER_EXCEL_TIMING
+    try {
+        if ($TestSuite -eq 'Performance') {
+            $env:EVIDENCECRAFTER_EXCEL_TIMING = '1'
+            $logging = @('--logger', 'console;verbosity=detailed')
+        }
+        $clock.Restart()
+        dotnet test $testProject --configuration Release --no-build --filter $filter @logging
+        if ($LASTEXITCODE -ne 0) { throw "dotnet test failed ($TestSuite)." }
+        Write-Host ('Tests ({0}): {1:F1}s' -f $TestSuite, $clock.Elapsed.TotalSeconds)
+    }
+    finally {
+        if ($TestSuite -eq 'Performance') {
+            $env:EVIDENCECRAFTER_EXCEL_TIMING = $previousTiming
+        }
+    }
 
     if ($Publish) {
         $publishRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'artifacts\publish'))

@@ -22,8 +22,13 @@ Case&Evidence形式のExcelブックへスクリーンショットを安全に�
 
 ```powershell
 .\bootstrap.ps1
-dotnet test .\tests\EvidenceCrafter.Tests\EvidenceCrafter.Tests.csproj -c Release --no-build --filter "TestCategory=ExcelIntegration"
+# Releaseビルド後に通常テストだけ再実行（ソース変更後は -NoBuild を付けない）
+.\bootstrap.ps1 -NoBuild
+# 実Excelで回帰を確認（性能ベンチマークを除く）
+.\bootstrap.ps1 -TestSuite Excel -NoBuild
 ```
+
+長時間の性能計測は [テスト方針](docs/testing.md) に沿って、必要なときだけ実行します。
 
 ## 発行
 
