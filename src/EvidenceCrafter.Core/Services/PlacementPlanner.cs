@@ -47,23 +47,11 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
     var fittedImage = request.ScaleOverride is { } scale
       ? imageSizingService.AtScale(request.Image, request.AvailableWidthPoints, scale)
       : imageSizingService.FitToWidth(request.Image, request.AvailableWidthPoints);
-    var caseContents = request.Contents
-      .Where(content =>
-        content.EndRow >= request.Layout.StartRow &&
-        content.StartRow <= request.Layout.EndRow)
-      .ToArray();
-    var relevantContents = caseContents
-      .Where(content =>
-        content.Side is null || content.Side == request.Side)
-      .OrderBy(content => content.StartRow)
-      .ThenBy(content => content.EndRow)
-      .ToArray();
+    // ValidateLayoutAndContents already requires every span to be inside the Case.
+    var caseContents = request.Contents;
+    var relevantContents = caseContents.Where(content => content.Side is null || content.Side == request.Side).ToArray();
 
     var firstPlacementRow = checked(request.Layout.StartRow + PlacementRowInset);
-    var activeRowIsFree = request.ActiveRow >= firstPlacementRow &&
-      request.ActiveRow <= request.Layout.EndRow &&
-      !relevantContents.Any(content => Covers(content, request.ActiveRow)) &&
-      HasRequiredGapBefore(request.ActiveRow, relevantContents, request.ImageGapRows);
 
     var mode = PlacementMode.Tail;
     var reason = "Placed after the last content in the selected side.";
@@ -101,7 +89,10 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
         reason = "Aligned with the corresponding image on the opposite side.";
       }
     }
-    else if (request.PreferActiveGap && activeRowIsFree)
+    else if (request.PreferActiveGap && request.ActiveRow >= firstPlacementRow &&
+      request.ActiveRow <= request.Layout.EndRow &&
+      !relevantContents.Any(content => Covers(content, request.ActiveRow)) &&
+      HasRequiredGapBefore(request.ActiveRow, relevantContents, request.ImageGapRows))
     {
       startRow = request.ActiveRow;
       mode = PlacementMode.Gap;
@@ -139,10 +130,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
 
     if (request.PreferredStartRow is not null || mode is PlacementMode.Gap)
     {
-      var followingContents = relevantContents
-        .Where(content => content.StartRow > startRow)
-        .ToArray();
-      var insertion = ResolveGapInsertion(imageEndRow, followingContents, request.ImageGapRows);
+      var insertion = ResolveGapInsertion(startRow, imageEndRow, relevantContents, request.ImageGapRows);
 
       if (insertion is not null)
       {
@@ -161,10 +149,17 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       throw new InvalidOperationException("The row insertion would exceed the Excel worksheet row limit.");
     }
 
-    var lastExistingContentRow = caseContents
-      .Select(content => AdjustedEndRow(content, insertions))
-      .DefaultIfEmpty((long)request.Layout.StartRow - 1)
-      .Max();
+    var lastExistingContentRow = (long)request.Layout.StartRow - 1;
+    foreach (var content in caseContents)
+    {
+      lastExistingContentRow = Math.Max(lastExistingContentRow, content.EndRow);
+    }
+    // At this point only the gap insertion may exist. Moving rows at or
+    // after its anchor preserves their order, so move only the maximum.
+    if (insertions.Count != 0 && lastExistingContentRow >= insertions[0].AtRow)
+    {
+      lastExistingContentRow += insertions[0].Count;
+    }
     var requiredCaseEnd = Math.Max(imageEndRow, lastExistingContentRow) + request.TailRows;
     if (requiredCaseEnd > MaximumWorksheetRow)
     {
@@ -208,63 +203,41 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
   }
 
   private static RowInsertion? ResolveGapInsertion(
-    int imageEndRow,
-    IReadOnlyList<ContentSpan> followingContents,
-    int imageGapRows)
+    int startRow, int imageEndRow, IReadOnlyList<ContentSpan> contents, int imageGapRows)
   {
-    var conflicts = followingContents
-      .Select(content => new
-      {
-        Content = content,
-        RequiredCount = IsImageLike(content)
-          ? (long)imageEndRow + imageGapRows - content.StartRow + 1
-          : (long)imageEndRow - content.StartRow + 1,
-      })
-      .Where(item => item.RequiredCount > 0)
-      .ToArray();
-    if (conflicts.Length == 0)
+    var earliest = int.MaxValue;
+    long requiredCount = 0;
+    foreach (var content in contents)
     {
-      return null;
+      if (content.StartRow <= startRow) continue;
+      var clearance = IsImageLike(content) ? imageGapRows : 0;
+      var required = (long)imageEndRow + clearance - content.StartRow + 1;
+      if (required <= 0) continue;
+      earliest = Math.Min(earliest, content.StartRow);
+      requiredCount = Math.Max(requiredCount, required);
     }
 
-    return new RowInsertion(
-      conflicts.Min(item => item.Content.StartRow),
-      checked((int)conflicts.Max(item => item.RequiredCount)),
+    return requiredCount == 0 ? null : new RowInsertion(earliest, checked((int)requiredCount),
       "Create enough room at the ActiveCell gap without overwriting content or image spacing.");
   }
-
-  private static long AdjustedEndRow(ContentSpan content, IReadOnlyList<RowInsertion> insertions) =>
-    (long)content.EndRow + insertions
-      .Where(insertion => insertion.AtRow <= content.EndRow)
-      .Sum(insertion => (long)insertion.Count);
 
   private static bool IsImageLike(ContentSpan content) =>
     content.Kind is ContentKind.ManagedImage or ContentKind.Shape;
 
   private static int ResolveTailStart(IReadOnlyList<ContentSpan> contents, int imageGapRows)
   {
-    var lastImage = contents
-      .Where(IsImageLike)
-      .OrderBy(content => content.EndRow)
-      .LastOrDefault();
-
-    if (lastImage is null)
+    var lastContentEnd = 0;
+    var lastImageEnd = 0;
+    foreach (var content in contents)
     {
-      return CheckedStartRow((long)contents.Max(content => content.EndRow) + imageGapRows + 1);
+      lastContentEnd = Math.Max(lastContentEnd, content.EndRow);
+      if (IsImageLike(content)) lastImageEnd = Math.Max(lastImageEnd, content.EndRow);
     }
 
-    var reservedBandEnd = (long)lastImage.EndRow + imageGapRows;
-    var contentBelowReservedBand = contents
-      .Where(content => content.EndRow > reservedBandEnd)
-      .ToArray();
-
-    if (contentBelowReservedBand.Length == 0)
-    {
-      return CheckedStartRow(reservedBandEnd + 1);
-    }
-
-    return CheckedStartRow(
-      (long)contentBelowReservedBand.Max(content => content.EndRow) + imageGapRows + 1);
+    var reservedBandEnd = (long)lastImageEnd + imageGapRows;
+    return CheckedStartRow(lastImageEnd > 0 && lastContentEnd <= reservedBandEnd
+      ? reservedBandEnd + 1
+      : (long)lastContentEnd + imageGapRows + 1);
   }
 
   private static int CheckedStartRow(long row)
