@@ -635,6 +635,7 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         Convert.FromBase64String(
            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
 
+      VerifyLargeUsedRangePlacement(workbook, identity, placementImagePath);
       VerifyOptionalLayoutScenarios(worksheet, identity, placementImagePath);
 
       SetCellValue(worksheet, 2, 3, "新");
