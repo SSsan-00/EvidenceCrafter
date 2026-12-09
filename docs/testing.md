@@ -21,17 +21,28 @@ CASE末尾整理の追加高速化・復旧用退避・故障注入の結果は
 片側への複数枚配置後に反対側へ貼り付ける処理の調査と書式照合の追加改善は
 [後追い配置の検証記録](review-opposite-side-performance-2026-11-08.md) を参照。
 
-## 通常テスト
+## 実行するテストを選ぶ
 
-`EvidenceCrafter.Tests` はExcelなしで動くCoreテストを既定とする。
+| 目的 | コマンド | Officeの要否 |
+|---|---|---|
+| 通常の開発・CI | `./bootstrap.ps1` | 不要 |
+| 同じReleaseビルドで通常テストを再実行 | `./bootstrap.ps1 -NoBuild` | 不要 |
+| 実Excelで配置・削除・Undoなどを回帰検証 | `./bootstrap.ps1 -TestSuite Excel` | 必要 |
+| 実Excelの重い性能測定だけを実行 | `./bootstrap.ps1 -TestSuite Performance` | 必要 |
 
-```powershell
-dotnet test tests\EvidenceCrafter.Tests\EvidenceCrafter.Tests.csproj --filter 'TestCategory!=ExcelIntegration'
-```
+`-NoBuild` は直前に対応するReleaseビルドがある場合だけ指定する。変更後に指定すると古いDLLを試験する可能性がある。スクリプトは復元・ビルド・テストの時間を個別に表示する。発行は新規ビルドと通常テストを必須とする。
+
+フィルターなしの `dotnet test` はOffice導入環境では結合試験も実行する。普段は上の通常コマンドを使う。性能専用の `SameSidePerformance` は明示的に有効化しない限りExcelを起動せずスキップする。実Excel回帰の読み取り検査はすべての入力条件とアサーションを残し、同じ条件の測定用反復だけを省く（占有指紋が同じかの確認は2回必要なので残す）。
+
+### どこに時間がかかっていたか
+
+変更前の[mainのWindows CI](https://github.com/SSsan-00/EvidenceCrafter/actions/runs/48200454211)では、ジョブは約1分37秒、SDKセットアップは34秒、復元・ビルド・テストの合計は43秒だった。189件のテスト本体は2秒。通常テストを再実行するたびに復元やビルドをやり直す必要はない。
+
+実Excelの読み取り3シナリオは、同じ入力を繰り返す主要な確認呼び出しを80回から19回に減らした。別条件のfixtureや独立したセル単位の比較はそのまま。Excelの起動を44回繰り返すベンチマークは回帰実行から除外した。この数字は呼び出し数であり、実Excelでの時間短縮は未計測。
 
 ## Excel結合テスト
 
-Officeを起動するテストには `[TestCategory("ExcelIntegration")]` を付ける。通常CIでは実行せず、Office導入済みの明示環境だけで実行する。
+Officeを起動するテストには `[TestCategory("ExcelIntegration")]` を付ける。通常CIでは実行せず、Office導入済みで他の作業と分離した環境で実行する。
 
 現行の実機テストは、同一Excelプロセスに一時Workbookを2冊作成し、Workbook別HWND、通常編集後の接続ID維持、非アクティブ側のセル選択、`Application.Goto`、`EnableEvents`復元を確認する。さらに一時PNGの手動／Case自動配置、必要行挿入、管理画像のExport・差し替え・削除・元geometry復元、保護Sheetでの拒否を確認する。行操作ではActiveCell上への挿入、live safety snapshotに基づくCase末尾削除、Undo/Redo、編集済み挿入行のUndo拒否を確認する。Close取消、監視token再発行、確定Close後の旧identity拒否、生成Excel PID終了と一時ファイル回収も同一シナリオで検証する。Windows PowerShell 5.1でも参照ハッシュ検証を再現できるよう、スクリプトはUTF-8 BOMで保存する。
 
@@ -62,8 +73,10 @@ preview.38では上記preview.35〜37の配置比較・サイズ補正を置き�
 ```powershell
 New-Item -ItemType Directory -Path artifacts -Force | Out-Null
 $env:EVIDENCECRAFTER_PERF_LOG = Join-Path (Get-Location) 'artifacts\performance.jsonl'
-dotnet test tests\EvidenceCrafter.Tests -c Release --no-build --filter 'FullyQualifiedName~SameSidePerformance'
+./bootstrap.ps1 -TestSuite Performance -NoBuild
 ```
+
+個別フィルターで従来の性能テストを再現する場合は、`$env:EVIDENCECRAFTER_EXCEL_TIMING = '1'` を設定してから実行する。標準の4条件×（1ウォームアップ＋10計測）は44回のExcel起動。起動・終了は計測値に入らないが、テスト全体の待ち時間には入る。
 
 条件変更用の環境変数は`EVIDENCECRAFTER_PERF_COUNTS`（既定`0,50,200,500`）、`EVIDENCECRAFTER_PERF_SAMPLES`（10）、`EVIDENCECRAFTER_PERF_WARMUPS`（1）、`EVIDENCECRAFTER_PERF_POSITION`（`front`／`middle`／`back`）、`EVIDENCECRAFTER_PERF_FORMAT`（`uniform`／`mixed`）、`EVIDENCECRAFTER_PERF_DELETION`（`few`／`many`／`none`）。JSONLは追記するため、比較する版ごとに別ファイルを指定する。Excelを使うテストは同時に実行せず、性能計測中はビルドもしない。
 

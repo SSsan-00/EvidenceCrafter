@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using EvidenceCrafter.Core.Models;
@@ -22,18 +21,12 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
       area = GetRequiredProperty(worksheet, "Range", "A1:AF1500");
       _ = InvokeMethod(area, "Clear");
       SetRangeBorder(worksheet, 3, 17, 1202, 17, 10);
-      var timings = new List<double>();
-      IReadOnlyList<VerticalBoundarySignal>? boundaries = null;
-      for (var iteration = 0; iteration < 4; iteration++)
+      CheckPlacementRead("snapshot/partial-vertical-border", () =>
       {
-        var timer = Stopwatch.StartNew();
-        boundaries = (IReadOnlyList<VerticalBoundarySignal>)verticalReader.Invoke(
+        var boundaries = (IReadOnlyList<VerticalBoundarySignal>)verticalReader.Invoke(
           null, [worksheet, 3, 1500, 32, new[] { 18 }, 1100])!;
-        if (iteration > 0) timings.Add(timer.Elapsed.TotalMilliseconds);
         Assert.IsEmpty(boundaries, "Partial borders are decorative and must not trigger a row-by-row scan.");
-      }
-      timings.Sort();
-      Console.WriteLine($"Snapshot vertical boundary, 1200 bordered rows + trailing blank rows: median {timings[1]:F2} ms (3 warmed runs)");
+      }, samples: 3);
 
       SetRangeBorder(worksheet, 3, 17, 1500, 17, 10);
       var continuous = (IReadOnlyList<VerticalBoundarySignal>)verticalReader.Invoke(
@@ -59,16 +52,11 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           }
           finally { Release(cell); }
         }
-        timings.Clear();
-        for (var iteration = 0; iteration < 4; iteration++)
+        CheckPlacementRead($"snapshot/column-widths/{scenario}", () =>
         {
-          var timer = Stopwatch.StartNew();
           var actual = (IReadOnlyDictionary<int, double>)widthReader.Invoke(null, [worksheet, 3, 32])!;
-          if (iteration > 0) timings.Add(timer.Elapsed.TotalMilliseconds);
           CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray(), $"Column scenario {scenario}");
-        }
-        timings.Sort();
-        Console.WriteLine($"Snapshot column widths, scenario {scenario} (0=uniform, 1=mixed, 2=mixed/hidden, 3=uniform/hidden, 4=all hidden): median {timings[1]:F2} ms (3 warmed runs)");
+        }, samples: 3);
       }
     }
     finally

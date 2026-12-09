@@ -50,7 +50,7 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           }
           finally { Release(cell); }
         }
-        MeasurePlacementRead($"row-heights/{scenario}", () =>
+        CheckPlacementRead($"row-heights/{scenario}", () =>
         {
           var actual = (IReadOnlyDictionary<int, double>)reader.Invoke(null, [worksheet, 3, 242])!;
           CollectionAssert.AreEqual(expected.ToArray(), actual.ToArray(), scenario);
@@ -102,7 +102,7 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
       var automatic = new ExcelAutomaticPlacementService();
       var images = new[] { new AutomaticPlacementImage("benchmark.png", new ImageDimensions(120, 30)) };
       string? fingerprint = null;
-      MeasurePlacementRead("analyze/240-row-case-60-shapes", () =>
+      CheckPlacementRead("analyze/240-row-case-60-shapes", () =>
       {
         var analysis = automatic.Analyze(identity, sheetName, EvidenceSide.New, images, requestedCaseLabel: "1-1");
         Assert.IsTrue(analysis.Succeeded, analysis.Message);
@@ -110,38 +110,38 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         Assert.AreEqual("1-1", analysis.CaseLabel);
         fingerprint ??= analysis.SnapshotFingerprint;
         Assert.AreEqual(fingerprint, analysis.SnapshotFingerprint);
-      });
-      Console.WriteLine($"PERF analysis fingerprint: {fingerprint}");
-      MeasurePlacementRead("analyze/non-active-240-row-case-60-shapes", () =>
+      }, minimumChecks: 2);
+      if (CollectExcelTimings) Console.WriteLine($"PERF analysis fingerprint: {fingerprint}");
+      CheckPlacementRead("analyze/non-active-240-row-case-60-shapes", () =>
       {
         var analysis = automatic.Analyze(identity, sheetName, EvidenceSide.New, images, requestedCaseLabel: "1-3");
         Assert.IsTrue(analysis.Succeeded, analysis.Message);
         Assert.AreEqual(new CellReference(485, 4), analysis.Steps[0].Plan.FocusCell);
         Assert.AreEqual("1-3", analysis.CaseLabel);
       });
-      MeasurePlacementRead("navigation-snapshot/60-shapes", () =>
+      string? expectedLayout = null;
+      CheckPlacementRead("navigation-snapshot/60-shapes", () =>
       {
         var captured = snapshotService.CaptureForNavigation(identity, sheetName);
         Assert.IsTrue(captured.Succeeded, captured.Message);
         Assert.HasCount(60, captured.Snapshot!.Shapes);
+        expectedLayout ??= System.Text.Json.JsonSerializer.Serialize(captured.Snapshot.LayoutSignals);
       });
-      var expectedLayout = snapshotService.CaptureForNavigation(identity, sheetName).Snapshot!.LayoutSignals;
-      MeasurePlacementRead("navigation-structure/60-shapes", () =>
+      CheckPlacementRead("navigation-structure/60-shapes", () =>
       {
         var captured = snapshotService.CaptureForNavigation(identity, sheetName, includeShapes: false);
         Assert.IsTrue(captured.Succeeded, captured.Message);
         Assert.IsEmpty(captured.Snapshot!.Shapes);
-        Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(expectedLayout),
-          System.Text.Json.JsonSerializer.Serialize(captured.Snapshot.LayoutSignals));
+        Assert.AreEqual(expectedLayout, System.Text.Json.JsonSerializer.Serialize(captured.Snapshot.LayoutSignals));
       });
-      MeasurePlacementRead("manual-selection-full/60-shapes", () =>
+      CheckPlacementRead("manual-selection-full/60-shapes", () =>
       {
         Assert.IsTrue(snapshotService.Capture(identity, sheetName).Succeeded);
       }, samples: 3);
       var shapeReader = typeof(ExcelSheetSnapshotService).GetMethod(
         "ReadShapes", BindingFlags.NonPublic | BindingFlags.Static)!;
       var expectedShapes = ReadIndividualShapeBounds(shapes);
-      MeasurePlacementRead("shapes/60", () =>
+      CheckPlacementRead("shapes/60", () =>
       {
         var read = (IReadOnlyList<SnapshotShape>)shapeReader.Invoke(null, [worksheet])!;
         CollectionAssert.AreEqual(expectedShapes, read.ToArray());
@@ -236,8 +236,18 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
     return result.ToArray();
   }
 
-  private static void MeasurePlacementRead(string name, Action action, int samples = 5)
+  private static bool CollectExcelTimings =>
+    Environment.GetEnvironmentVariable("EVIDENCECRAFTER_EXCEL_TIMING") == "1";
+
+  internal static void CheckPlacementRead(string name, Action action, int samples = 5, int minimumChecks = 1,
+    bool? collectTimings = null)
   {
+    if (!(collectTimings ?? CollectExcelTimings))
+    {
+      for (var i = 0; i < minimumChecks; i++) action();
+      return;
+    }
+
     action(); // Warm-up is excluded from the sample set.
     var timings = new List<double>();
     for (var iteration = 0; iteration < samples; iteration++)

@@ -19,14 +19,17 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
     RunSupervisedScenario(Scenario.Operations);
 
   [TestMethod]
+  [TestCategory("ExcelReadChecks")]
   public void SnapshotReads_WithRealTemporaryWorkbook_PreserveBoundariesAndWidths() =>
     RunSupervisedScenario(Scenario.SnapshotReads);
 
   [TestMethod]
+  [TestCategory("ExcelReadChecks")]
   public void RowHeightReads_WithRealTemporaryWorkbook_MatchIndividualCells() =>
     RunSupervisedScenario(Scenario.RowHeights);
 
   [TestMethod]
+  [TestCategory("ExcelReadChecks")]
   public void PlacementAnalysis_WithRealTemporaryWorkbook_ReportsTimings() =>
     RunSupervisedScenario(Scenario.PlacementAnalysis);
 
@@ -51,8 +54,15 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
     RunSupervisedScenario(Scenario.SameSideBackfill);
 
   [TestMethod]
-  public void SameSidePerformance_WithGrowingShapeCounts_ReportsCommitTimings() =>
+  [TestCategory("ExcelBenchmark")]
+  public void SameSidePerformance_WithGrowingShapeCounts_ReportsCommitTimings()
+  {
+    if (!CollectExcelTimings)
+    {
+      Assert.Inconclusive("Excel benchmark is opt-in. Run bootstrap.ps1 -TestSuite Performance.");
+    }
     RunSameSidePerformanceSamples();
+  }
 
   [TestMethod]
   public void RowMutationOptimizations_PreserveSafetyAndFingerprints() =>
