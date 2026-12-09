@@ -9,6 +9,34 @@ public sealed class TrailingRowDeletionPlannerTests
   private readonly TrailingRowDeletionPlanner planner = new();
 
   [TestMethod]
+  public void Plan_ExhaustiveSmallSuffix_StopsOnEveryOccupancyKindOrMissingRow()
+  {
+    // 0=verified free, 1=missing, 2..6=each independent reason not to delete.
+    const int first = 7, last = 10;
+    for (var sample = 0; sample < 2401; sample++)
+    {
+      var remaining = sample;
+      var rows = new List<RowSafetyState>();
+      var lastBlocked = first - 1;
+      for (var row = first; row <= last; row++)
+      {
+        var state = remaining % 7;
+        remaining /= 7;
+        if (state != 0) lastBlocked = row;
+        if (state != 1)
+          rows.Add(new(row, state == 2, state == 3, state == 4, state == 5, state == 6));
+      }
+
+      rows.Add(new(last + 1, false, false, false, false, false)); // structural boundary
+      rows.Add(new(first - 1, false, false, false, false, false)); // required tail
+      rows.Reverse();
+      var actual = planner.Plan(3, last + 1, 4, 2, rows);
+      CollectionAssert.AreEqual(Enumerable.Range(lastBlocked + 1, last - lastBlocked).ToArray(),
+        actual.ToArray(), $"state={sample}");
+    }
+  }
+
+  [TestMethod]
   public void Plan_DeletesOnlyRowsBeyondTail()
   {
     var rows = Enumerable.Range(15, 6)

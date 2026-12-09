@@ -10,31 +10,34 @@ public sealed class ContentOccupancyAnalyzer
     ArgumentNullException.ThrowIfNull(snapshot);
     ArgumentNullException.ThrowIfNull(layout);
 
-    var spans = snapshot.Cells
-      .Where(cell =>
-        cell.IsOccupied &&
-        cell.Row >= layout.StartRow &&
-        cell.Row <= layout.EndRow)
-      .Select(cell => new ContentSpan(
-        ResolveSide(cell.Column, cell.Column, layout),
-        cell.Row,
-        cell.Row,
-        cell.IntersectsMerge ? ContentKind.Merge : ContentKind.Cell))
-      .Where(span => span.Side is not null)
-      .Concat(snapshot.Shapes
-        .Where(shape =>
-          shape.EndRow >= layout.StartRow &&
-          shape.StartRow <= layout.EndRow &&
-          shape.EndColumn >= layout.NewRegion.FirstColumn &&
-          shape.StartColumn <= layout.LastEvidenceColumn)
-        .Select(shape => new ContentSpan(
-          ResolveSide(shape.StartColumn, shape.EndColumn, layout),
-          Math.Max(shape.StartRow, layout.StartRow),
-          Math.Min(shape.EndRow, layout.EndRow),
-          shape.IsManagedImage ? ContentKind.ManagedImage : ContentKind.Shape)))
-      .ToArray();
+    return MergeSpans(OccupiedSpans(snapshot, layout));
+  }
 
-    return MergeSpans(spans);
+  private static IEnumerable<ContentSpan> OccupiedSpans(SheetSnapshot snapshot, EvidenceCaseLayout layout)
+  {
+    // On dense sheets, collapse equal cell spans before sorting. Sparse
+    // sheets can skip the set: the interval merge below also removes duplicates.
+    HashSet<(EvidenceSide Side, int Row, ContentKind Kind)>? seen =
+      snapshot.Cells.Count > (long)layout.EndRow - layout.StartRow + 1 ? [] : null;
+    foreach (var cell in snapshot.Cells)
+    {
+      if (!cell.IsOccupied || cell.Row < layout.StartRow || cell.Row > layout.EndRow ||
+        ResolveSide(cell.Column, cell.Column, layout) is not { } side)
+        continue;
+      var kind = cell.IntersectsMerge ? ContentKind.Merge : ContentKind.Cell;
+      if (seen is null || seen.Add((side, cell.Row, kind)))
+        yield return new ContentSpan(side, cell.Row, cell.Row, kind);
+    }
+
+    foreach (var shape in snapshot.Shapes)
+    {
+      if (shape.EndRow < layout.StartRow || shape.StartRow > layout.EndRow ||
+        shape.EndColumn < layout.NewRegion.FirstColumn || shape.StartColumn > layout.LastEvidenceColumn)
+        continue;
+      yield return new ContentSpan(ResolveSide(shape.StartColumn, shape.EndColumn, layout),
+        Math.Max(shape.StartRow, layout.StartRow), Math.Min(shape.EndRow, layout.EndRow),
+        shape.IsManagedImage ? ContentKind.ManagedImage : ContentKind.Shape);
+    }
   }
 
   private static EvidenceSide? ResolveSide(
@@ -62,8 +65,7 @@ public sealed class ContentOccupancyAnalyzer
       .OrderBy(span => span.Side)
       .ThenBy(span => span.Kind)
       .ThenBy(span => span.StartRow)
-      .ThenBy(span => span.EndRow)
-      .GroupBy(span => new { span.Side, span.Kind }))
+      .GroupBy(span => (span.Side, span.Kind)))
     {
       ContentSpan? current = null;
       foreach (var span in group)
@@ -79,7 +81,10 @@ public sealed class ContentOccupancyAnalyzer
           continue;
         }
 
-        current = current with { EndRow = Math.Max(current.EndRow, span.EndRow) };
+        if (span.EndRow > current.EndRow)
+        {
+          current = current with { EndRow = span.EndRow };
+        }
       }
 
       if (current is not null)

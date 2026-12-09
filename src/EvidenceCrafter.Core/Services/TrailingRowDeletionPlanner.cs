@@ -47,7 +47,7 @@ public sealed class TrailingRowDeletionPlanner
       planned.Add(row);
     }
 
-    planned.Sort();
+    planned.Reverse();
     return planned;
   }
 }
