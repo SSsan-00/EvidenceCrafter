@@ -510,6 +510,52 @@ public sealed class AutomaticPlacementServiceTests
   }
 
   [TestMethod]
+  public void AnalyzeSnapshot_OrdinalKeepsTopAndNameTieBreakers()
+  {
+    var snapshot = Snapshot(FixtureLoader.LoadLayout("default-final-case.json") with { ActiveRow = 3 }) with
+    {
+      Shapes =
+      [
+        Original("a-last", 91),
+        Original("z-second", 90),
+        Original("b-first", 90),
+        new SnapshotShape("old", 5, 9, 19, 25, true),
+      ],
+    };
+    var result = new ExcelAutomaticPlacementService().AnalyzeSnapshot(snapshot, EvidenceSide.Old,
+      [new AutomaticPlacementImage("image.png", new(120, 60))]);
+
+    Assert.IsTrue(result.Succeeded, result.Message);
+    Assert.AreEqual("z-second", result.Steps[0].Pair?.ShapeName);
+
+    static SnapshotShape Original(string name, double top) =>
+      new(name, 20, 24, 4, 10, true) { TopPoints = top, WidthPoints = 120, HeightPoints = 60 };
+  }
+
+  [TestMethod]
+  public void AnalyzeSnapshot_KeepsLargeUnicodeFingerprintAndDetectsGeometryChanges()
+  {
+    var signals = FixtureLoader.LoadLayout("default-final-case.json") with { ActiveRow = 3 };
+    var snapshot = Snapshot(signals) with
+    {
+      WorksheetName = new string('名', 15) + "📷",
+      Shapes = Enumerable.Range(0, 180).Reverse()
+        .Select(i => new SnapshotShape($"画像📷-{i}", 60, 61, 4, 5, false) { TopPoints = 0.25 }).ToArray(),
+    };
+    var service = new ExcelAutomaticPlacementService();
+    AutomaticPlacementImage[] images = [new("image.png", new(120, 60))];
+
+    var baseline = service.AnalyzeSnapshot(snapshot, EvidenceSide.Old, images);
+    Assert.IsTrue(baseline.Succeeded, baseline.Message);
+    Assert.AreEqual("2FF324BEFF467007BCA87BFAA0518399A914F207BAEA4126455E7DEE7757632C", baseline.SnapshotFingerprint);
+    var changed = snapshot.Shapes.ToArray();
+    changed[0] = changed[0] with { TopPoints = 0.5 };
+    var updated = service.AnalyzeSnapshot(snapshot with { Shapes = changed }, EvidenceSide.Old, images);
+    Assert.IsTrue(updated.Succeeded, updated.Message);
+    Assert.AreNotEqual(baseline.SnapshotFingerprint, updated.SnapshotFingerprint);
+  }
+
+  [TestMethod]
   public void AnalyzeSnapshot_PairedPlacementMakesRoomForExistingCells()
   {
     var snapshot = Snapshot(FixtureLoader.LoadLayout("default-final-case.json") with { ActiveRow = 3 }) with

@@ -49,7 +49,23 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       : imageSizingService.FitToWidth(request.Image, request.AvailableWidthPoints);
     // ValidateLayoutAndContents already requires every span to be inside the Case.
     var caseContents = request.Contents;
-    var relevantContents = caseContents.Where(content => content.Side is null || content.Side == request.Side).ToArray();
+    var candidateRow = request.PreferredStartRow ?? request.ActiveRow;
+    var candidateOccupied = false;
+    var previousImageEnd = int.MinValue;
+    var lastRelevantEnd = 0;
+    var lastRelevantImageEnd = 0;
+    var lastExistingContentRow = (long)request.Layout.StartRow - 1;
+    foreach (var content in caseContents)
+    {
+      lastExistingContentRow = Math.Max(lastExistingContentRow, content.EndRow);
+      if (content.Side is not null && content.Side != request.Side) continue;
+      lastRelevantEnd = Math.Max(lastRelevantEnd, content.EndRow);
+      candidateOccupied |= content.StartRow <= candidateRow && content.EndRow >= candidateRow;
+      if (!IsImageLike(content)) continue;
+      lastRelevantImageEnd = Math.Max(lastRelevantImageEnd, content.EndRow);
+      if (content.EndRow < candidateRow) previousImageEnd = Math.Max(previousImageEnd, content.EndRow);
+    }
+    var candidateHasGap = previousImageEnd == int.MinValue || candidateRow > previousImageEnd + request.ImageGapRows;
 
     var firstPlacementRow = checked(request.Layout.StartRow + PlacementRowInset);
 
@@ -67,18 +83,17 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
         // A manually moved reference may have left its Case. Keep the new image
         // in the current Case and let the caller relocate the matching reference
         // to this shared free band instead of rejecting an otherwise safe placement.
-        startRow = relevantContents.Length == 0
+        startRow = lastRelevantEnd == 0
           ? firstPlacementRow
-          : Math.Max(firstPlacementRow, ResolveTailStart(relevantContents, request.ImageGapRows));
+          : Math.Max(firstPlacementRow, ResolveTailStart(lastRelevantEnd, lastRelevantImageEnd, request.ImageGapRows));
         mode = PlacementMode.Tail;
         reason = "The aligned image is outside the CASE; moved the pair to a free band.";
       }
-      else if (relevantContents.Any(content => Covers(content, preferredStartRow)) ||
-        !HasRequiredGapBefore(preferredStartRow, relevantContents, request.ImageGapRows))
+      else if (candidateOccupied || !candidateHasGap)
       {
         // Keep existing content intact; the normal tail expansion below reserves
         // enough rows when the matching start is already occupied.
-        startRow = Math.Max(firstPlacementRow, ResolveTailStart(relevantContents, request.ImageGapRows));
+        startRow = Math.Max(firstPlacementRow, ResolveTailStart(lastRelevantEnd, lastRelevantImageEnd, request.ImageGapRows));
         mode = PlacementMode.Tail;
         reason = "The aligned start is occupied; placed below existing content.";
       }
@@ -91,14 +106,13 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
     }
     else if (request.PreferActiveGap && request.ActiveRow >= firstPlacementRow &&
       request.ActiveRow <= request.Layout.EndRow &&
-      !relevantContents.Any(content => Covers(content, request.ActiveRow)) &&
-      HasRequiredGapBefore(request.ActiveRow, relevantContents, request.ImageGapRows))
+      !candidateOccupied && candidateHasGap)
     {
       startRow = request.ActiveRow;
       mode = PlacementMode.Gap;
       reason = "ActiveCell identifies an unused gap in the selected side.";
     }
-    else if (relevantContents.Length == 0)
+    else if (lastRelevantEnd == 0)
     {
       startRow = firstPlacementRow;
       mode = PlacementMode.CaseStart;
@@ -106,7 +120,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
     }
     else
     {
-      startRow = Math.Max(firstPlacementRow, ResolveTailStart(relevantContents, request.ImageGapRows));
+      startRow = Math.Max(firstPlacementRow, ResolveTailStart(lastRelevantEnd, lastRelevantImageEnd, request.ImageGapRows));
     }
 
     if (startRow < 1 || startRow > MaximumWorksheetRow)
@@ -130,7 +144,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
 
     if (request.PreferredStartRow is not null || mode is PlacementMode.Gap)
     {
-      var insertion = ResolveGapInsertion(startRow, imageEndRow, relevantContents, request.ImageGapRows);
+      var insertion = ResolveGapInsertion(startRow, imageEndRow, caseContents, request.Side, request.ImageGapRows);
 
       if (insertion is not null)
       {
@@ -149,11 +163,6 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       throw new InvalidOperationException("The row insertion would exceed the Excel worksheet row limit.");
     }
 
-    var lastExistingContentRow = (long)request.Layout.StartRow - 1;
-    foreach (var content in caseContents)
-    {
-      lastExistingContentRow = Math.Max(lastExistingContentRow, content.EndRow);
-    }
     // At this point only the gap insertion may exist. Moving rows at or
     // after its anchor preserves their order, so move only the maximum.
     if (insertions.Count != 0 && lastExistingContentRow >= insertions[0].AtRow)
@@ -186,30 +195,14 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       reason) { VerticalOffsetPoints = request.VerticalOffsetPoints };
   }
 
-  private static bool Covers(ContentSpan content, int row) =>
-    content.StartRow <= row && content.EndRow >= row;
-
-  private static bool HasRequiredGapBefore(
-    int startRow,
-    IReadOnlyList<ContentSpan> contents,
-    int imageGapRows)
-  {
-    var previousImageEnd = contents
-      .Where(content => IsImageLike(content) && content.EndRow < startRow)
-      .Select(content => content.EndRow)
-      .DefaultIfEmpty(int.MinValue)
-      .Max();
-    return previousImageEnd == int.MinValue || startRow > previousImageEnd + imageGapRows;
-  }
-
   private static RowInsertion? ResolveGapInsertion(
-    int startRow, int imageEndRow, IReadOnlyList<ContentSpan> contents, int imageGapRows)
+    int startRow, int imageEndRow, IReadOnlyList<ContentSpan> contents, EvidenceSide side, int imageGapRows)
   {
     var earliest = int.MaxValue;
     long requiredCount = 0;
     foreach (var content in contents)
     {
-      if (content.StartRow <= startRow) continue;
+      if (content.StartRow <= startRow || (content.Side is not null && content.Side != side)) continue;
       var clearance = IsImageLike(content) ? imageGapRows : 0;
       var required = (long)imageEndRow + clearance - content.StartRow + 1;
       if (required <= 0) continue;
@@ -224,16 +217,8 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
   private static bool IsImageLike(ContentSpan content) =>
     content.Kind is ContentKind.ManagedImage or ContentKind.Shape;
 
-  private static int ResolveTailStart(IReadOnlyList<ContentSpan> contents, int imageGapRows)
+  private static int ResolveTailStart(int lastContentEnd, int lastImageEnd, int imageGapRows)
   {
-    var lastContentEnd = 0;
-    var lastImageEnd = 0;
-    foreach (var content in contents)
-    {
-      lastContentEnd = Math.Max(lastContentEnd, content.EndRow);
-      if (IsImageLike(content)) lastImageEnd = Math.Max(lastImageEnd, content.EndRow);
-    }
-
     var reservedBandEnd = (long)lastImageEnd + imageGapRows;
     return CheckedStartRow(lastImageEnd > 0 && lastContentEnd <= reservedBandEnd
       ? reservedBandEnd + 1

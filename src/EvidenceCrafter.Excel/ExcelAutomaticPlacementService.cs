@@ -180,12 +180,16 @@ public sealed class ExcelAutomaticPlacementService
           var opposite = side == EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New;
           var oppositeRegion = layout.RegionFor(opposite);
           var ordinal = snapshot.Shapes.Count(shape => IsCaseImage(shape, layout, sideColumns));
-          var oppositeImages = snapshot.Shapes.Where(shape => IsCaseImage(shape, layout, oppositeRegion))
-            .OrderBy(shape => shape.StartRow).ThenBy(shape => shape.TopPoints)
-            .ThenBy(shape => shape.Name, StringComparer.Ordinal).ToArray();
+          var oppositeImages = snapshot.Shapes.Where(shape => IsCaseImage(shape, layout, oppositeRegion)).ToArray();
+          // Only the matching ordinal needs visual order; the occupied bands are unordered.
+          var ordinalIndex = ordinal < oppositeImages.Length
+            ? Enumerable.Range(0, oppositeImages.Length)
+              .OrderBy(i => oppositeImages[i].StartRow).ThenBy(i => oppositeImages[i].TopPoints)
+              .ThenBy(i => oppositeImages[i].Name, StringComparer.Ordinal).ElementAt(ordinal)
+            : -1;
           var referenceName = images[index].ReferenceShapeName;
           var reference = string.IsNullOrWhiteSpace(referenceName)
-            ? oppositeImages.ElementAtOrDefault(ordinal)
+            ? ordinalIndex >= 0 ? oppositeImages[ordinalIndex] : null
             : snapshot.Shapes.FirstOrDefault(shape => shape.IsManagedImage &&
               string.Equals(shape.Name, referenceName, StringComparison.Ordinal) &&
               IsInsideColumns(shape, oppositeRegion));
@@ -198,7 +202,7 @@ public sealed class ExcelAutomaticPlacementService
           contents.AddRange(oppositeImages
             .Where((shape, imageIndex) => matchingName is not null
               ? !string.Equals(shape.Name, matchingName, StringComparison.Ordinal)
-              : imageIndex != ordinal)
+              : imageIndex != ordinalIndex)
             .Select(shape => new ContentSpan(null, shape.StartRow, shape.EndRow, ContentKind.ManagedImage)));
         }
         if (pair is not null)
@@ -846,15 +850,36 @@ public sealed class ExcelAutomaticPlacementService
 
     foreach (var height in snapshot.RowHeights.OrderBy(pair => pair.Key))
     {
-      text.Append('R').Append(height.Key).Append('=').Append(height.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append('|');
+      text.Append('R').Append(height.Key).Append('=')
+        .Append(System.Globalization.CultureInfo.InvariantCulture, $"{height.Value:R}|");
     }
 
     foreach (var width in snapshot.ColumnWidths.OrderBy(pair => pair.Key))
     {
-      text.Append('W').Append(width.Key).Append('=').Append(width.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append('|');
+      text.Append('W').Append(width.Key).Append('=')
+        .Append(System.Globalization.CultureInfo.InvariantCulture, $"{width.Value:R}|");
     }
 
-    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+    if (text.Length <= 4096)
+      return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+
+    // Keep the exact UTF-8 byte stream, including surrogate pairs split across builder chunks.
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    var encoder = Encoding.UTF8.GetEncoder();
+    Span<byte> buffer = stackalloc byte[4096];
+    foreach (var chunk in text.GetChunks())
+    {
+      var remaining = chunk.Span;
+      while (!remaining.IsEmpty)
+      {
+        encoder.Convert(remaining, buffer, false, out var consumed, out var written, out _);
+        hash.AppendData(buffer[..written]);
+        remaining = remaining[consumed..];
+      }
+    }
+    var finalBytes = encoder.GetBytes(ReadOnlySpan<char>.Empty, buffer, true);
+    hash.AppendData(buffer[..finalBytes]);
+    return Convert.ToHexString(hash.GetHashAndReset());
   }
 
   private static void ApplyPlanToModel(
@@ -869,16 +894,17 @@ public sealed class ExcelAutomaticPlacementService
       for (var index = 0; index < contents.Count; index++)
       {
         var content = contents[index];
+        if (content.EndRow < insertion.AtRow) continue;
         contents[index] = content with
         {
           StartRow = content.StartRow >= insertion.AtRow ? checked(content.StartRow + insertion.Count) : content.StartRow,
-          EndRow = content.EndRow >= insertion.AtRow ? checked(content.EndRow + insertion.Count) : content.EndRow,
+          EndRow = checked(content.EndRow + insertion.Count),
         };
       }
 
       var shiftedHeights = rowHeights
-        .OrderByDescending(pair => pair.Key)
         .Where(pair => pair.Key >= insertion.AtRow)
+        .OrderByDescending(pair => pair.Key)
         .ToArray();
       foreach (var pair in shiftedHeights)
       {
