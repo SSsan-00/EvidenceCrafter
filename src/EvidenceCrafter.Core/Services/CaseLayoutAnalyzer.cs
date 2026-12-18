@@ -40,15 +40,26 @@ public sealed class CaseLayoutAnalyzer
     }
 
     var anchors = CaseAnchorNormalizer.ConfirmedAnchors(signals);
-    var duplicate = anchors.GroupBy(anchor => $"{anchor.ColumnAValue}-{anchor.ColumnBValue}")
-      .FirstOrDefault(group => group.Count() > 1);
-    if (duplicate is not null)
+    var firstByLabel = new Dictionary<string, int>();
+    string? duplicateLabel = null;
+    var duplicateFirstIndex = int.MaxValue;
+    for (var i = 0; i < anchors.Length; i++)
+    {
+      var label = $"{anchors[i].ColumnAValue}-{anchors[i].ColumnBValue}";
+      if (!firstByLabel.TryAdd(label, i) && firstByLabel[label] < duplicateFirstIndex)
+      {
+        duplicateLabel = label;
+        duplicateFirstIndex = firstByLabel[label];
+      }
+    }
+    if (duplicateLabel is not null)
     {
       return LayoutAnalysisResult.Unsafe(
-        $"Case '{duplicate.Key}' is duplicated at rows {string.Join(", ", duplicate.Select(anchor => anchor.Row))}.");
+        $"Case '{duplicateLabel}' is duplicated at rows {string.Join(", ", anchors.Where(anchor => $"{anchor.ColumnAValue}-{anchor.ColumnBValue}" == duplicateLabel).Select(anchor => anchor.Row))}.");
     }
 
-    if (anchors.GroupBy(anchor => anchor.Row).Any(group => group.Count() > 1))
+    var anchorRows = new HashSet<int>();
+    if (anchors.Any(anchor => !anchorRows.Add(anchor.Row)))
     {
       return LayoutAnalysisResult.Unsafe("Multiple Case numbers occupy the same anchor row.");
     }

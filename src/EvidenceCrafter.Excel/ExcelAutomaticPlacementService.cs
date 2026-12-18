@@ -171,18 +171,31 @@ public sealed class ExcelAutomaticPlacementService
       {
         var sideColumns = layout.RegionFor(side);
         var width = AvailableWidth(snapshot, sideColumns, horizontalMarginPoints);
-        var pair = images.Count == 1
-          ? FindPair(snapshot, layout, side, images[index].Dimensions, width, horizontalMarginPoints,
-            images[index].PreserveReferenceSize, images[index].ReferenceShapeName) : null;
+        PairedImagePlan? pair = null;
         if (images.Count == 1 && layout.Kind == SideLayoutKind.Both)
         {
           // Reserve every non-matching image band on the other side. When a paired
           // image was moved during a previous pass, its stable shape name wins over
           // its changed visual order.
           var opposite = side == EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New;
-          var ordinal = CaseImages(snapshot, layout, side).Length;
+          var oppositeRegion = layout.RegionFor(opposite);
+          var ordinal = snapshot.Shapes.Count(shape => IsCaseImage(shape, layout, sideColumns));
+          var oppositeImages = snapshot.Shapes.Where(shape => IsCaseImage(shape, layout, oppositeRegion))
+            .OrderBy(shape => shape.StartRow).ThenBy(shape => shape.TopPoints)
+            .ThenBy(shape => shape.Name, StringComparer.Ordinal).ToArray();
+          var referenceName = images[index].ReferenceShapeName;
+          var reference = string.IsNullOrWhiteSpace(referenceName)
+            ? oppositeImages.ElementAtOrDefault(ordinal)
+            : snapshot.Shapes.FirstOrDefault(shape => shape.IsManagedImage &&
+              string.Equals(shape.Name, referenceName, StringComparison.Ordinal) &&
+              IsInsideColumns(shape, oppositeRegion));
+          if (reference is not null)
+          {
+            pair = BuildPair(snapshot, oppositeRegion, reference, images[index].Dimensions, width,
+              horizontalMarginPoints, images[index].PreserveReferenceSize);
+          }
           var matchingName = pair?.ShapeName;
-          contents.AddRange(CaseImages(snapshot, layout, opposite)
+          contents.AddRange(oppositeImages
             .Where((shape, imageIndex) => matchingName is not null
               ? !string.Equals(shape.Name, matchingName, StringComparison.Ordinal)
               : imageIndex != ordinal)
@@ -710,19 +723,9 @@ public sealed class ExcelAutomaticPlacementService
     return availableWidth;
   }
 
-  private static PairedImagePlan? FindPair(SheetSnapshot snapshot, EvidenceCaseLayout layout,
-    EvidenceSide side, ImageDimensions image, double width, double margin, bool preserveReferenceSize = false,
-    string? referenceShapeName = null)
+  private static PairedImagePlan? BuildPair(SheetSnapshot snapshot, ColumnRange region,
+    SnapshotShape reference, ImageDimensions image, double width, double margin, bool preserveReferenceSize)
   {
-    if (layout.Kind != SideLayoutKind.Both) return null;
-    var opposite = side == EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New;
-    var region = layout.RegionFor(opposite);
-    var reference = string.IsNullOrWhiteSpace(referenceShapeName)
-      ? CaseImages(snapshot, layout, opposite).ElementAtOrDefault(CaseImages(snapshot, layout, side).Length)
-      : snapshot.Shapes.FirstOrDefault(shape => shape.IsManagedImage &&
-        string.Equals(shape.Name, referenceShapeName, StringComparison.Ordinal) &&
-        IsInsideColumns(shape, region));
-    if (reference is null) return null;
     if (!double.IsFinite(reference.VerticalOffsetPoints) || !double.IsFinite(reference.TopPoints) || reference.TopPoints < 0)
       throw new InvalidOperationException("参照画像の縦位置が不正です。");
     // Old snapshots without picture geometry cannot establish a safe reference scale.
@@ -773,15 +776,9 @@ public sealed class ExcelAutomaticPlacementService
     return targetRow > currentRow ? currentTop + distance : currentTop - distance;
   }
 
-  private static SnapshotShape[] CaseImages(SheetSnapshot snapshot, EvidenceCaseLayout layout, EvidenceSide side)
-  {
-    var columns = layout.RegionFor(side);
-    return snapshot.Shapes.Where(shape => shape.IsManagedImage &&
-      shape.StartRow >= layout.StartRow && shape.EndRow <= layout.EndRow &&
-      IsInsideColumns(shape, columns))
-      .OrderBy(shape => shape.StartRow).ThenBy(shape => shape.TopPoints)
-      .ThenBy(shape => shape.Name, StringComparer.Ordinal).ToArray();
-  }
+  private static bool IsCaseImage(SnapshotShape shape, EvidenceCaseLayout layout, ColumnRange columns) =>
+    shape.IsManagedImage && shape.StartRow >= layout.StartRow && shape.EndRow <= layout.EndRow &&
+    IsInsideColumns(shape, columns);
 
   private static bool IsInsideColumns(SnapshotShape shape, ColumnRange columns) =>
     shape.StartColumn >= columns.FirstColumn && shape.EndColumn <= columns.LastColumn;
@@ -844,7 +841,7 @@ public sealed class ExcelAutomaticPlacementService
       text.Append('S').Append(shape.Name).Append(',').Append(shape.StartRow).Append(',')
         .Append(shape.EndRow).Append(',').Append(shape.StartColumn).Append(',')
         .Append(shape.EndColumn).Append(',').Append(shape.IsManagedImage).Append('|')
-        .Append(FormattableString.Invariant($"{shape.TopPoints:R},{shape.WidthPoints:R},{shape.HeightPoints:R},{shape.HorizontalOffsetPoints:R},{shape.VerticalOffsetPoints:R},{shape.SourceDimensions?.WidthPoints:R},{shape.SourceDimensions?.HeightPoints:R}|"));
+        .Append(System.Globalization.CultureInfo.InvariantCulture, $"{shape.TopPoints:R},{shape.WidthPoints:R},{shape.HeightPoints:R},{shape.HorizontalOffsetPoints:R},{shape.VerticalOffsetPoints:R},{shape.SourceDimensions?.WidthPoints:R},{shape.SourceDimensions?.HeightPoints:R}|");
     }
 
     foreach (var height in snapshot.RowHeights.OrderBy(pair => pair.Key))
