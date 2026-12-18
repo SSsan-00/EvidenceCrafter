@@ -1090,7 +1090,7 @@ public sealed record ManagedShapeMetadata(int Version, EvidenceSide Side, CellRe
 
   public static bool IsManagedName(string name) =>
     name.StartsWith("EST_IMG_", StringComparison.Ordinal) &&
-    Guid.TryParseExact(name["EST_IMG_".Length..], "N", out _);
+    Guid.TryParseExact(name.AsSpan("EST_IMG_".Length), "N", out _);
 
   public static bool TryParse(string? value, out ManagedShapeMetadata metadata)
   {
@@ -1102,8 +1102,13 @@ public sealed record ManagedShapeMetadata(int Version, EvidenceSide Side, CellRe
 
     EvidenceSide? side = null;
     CellReference? anchor = null;
-    foreach (var segment in value[Prefix.Length..].Split('|', StringSplitOptions.RemoveEmptyEntries))
+    // Side and Cell use the last valid value. Numeric fields use the first
+    // occurrence, even if empty or invalid, so retain the key until parsing.
+    ReadOnlySpan<char> widthField = default, heightField = default, scaleField = default;
+    var fields = value.AsSpan(Prefix.Length);
+    foreach (var range in fields.Split('|'))
     {
+      var segment = fields[range];
       if (segment.StartsWith("Side=", StringComparison.Ordinal) &&
         Enum.TryParse<EvidenceSide>(segment["Side=".Length..], ignoreCase: false, out var parsedSide) &&
         Enum.IsDefined(parsedSide))
@@ -1113,7 +1118,7 @@ public sealed record ManagedShapeMetadata(int Version, EvidenceSide Side, CellRe
       else if (segment.StartsWith("Cell=R", StringComparison.Ordinal))
       {
         var cell = segment["Cell=R".Length..];
-        var columnMarker = cell.IndexOf('C', StringComparison.Ordinal);
+        var columnMarker = cell.IndexOf('C');
         if (columnMarker > 0 &&
           int.TryParse(cell[..columnMarker], NumberStyles.None, CultureInfo.InvariantCulture, out var row) &&
           int.TryParse(cell[(columnMarker + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var column) &&
@@ -1123,6 +1128,18 @@ public sealed record ManagedShapeMetadata(int Version, EvidenceSide Side, CellRe
           anchor = new CellReference(row, column);
         }
       }
+      else if (widthField.IsEmpty && segment.StartsWith("SourceW=", StringComparison.Ordinal))
+      {
+        widthField = segment;
+      }
+      else if (heightField.IsEmpty && segment.StartsWith("SourceH=", StringComparison.Ordinal))
+      {
+        heightField = segment;
+      }
+      else if (scaleField.IsEmpty && segment.StartsWith("Scale=", StringComparison.Ordinal))
+      {
+        scaleField = segment;
+      }
     }
 
     if (side is null || anchor is null)
@@ -1130,17 +1147,15 @@ public sealed record ManagedShapeMetadata(int Version, EvidenceSide Side, CellRe
       return false;
     }
 
-    double? Number(string key)
-    {
-      var field = value.Split('|').FirstOrDefault(part => part.StartsWith(key + "=", StringComparison.Ordinal));
-      return field is not null && double.TryParse(field[(key.Length + 1)..], NumberStyles.Float,
+    static double? Number(ReadOnlySpan<char> field) =>
+      !field.IsEmpty && double.TryParse(field[(field.IndexOf('=') + 1)..], NumberStyles.Float,
         CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) && number > 0 ? number : null;
-    }
+
     metadata = new ManagedShapeMetadata(1, side.Value, anchor.Value)
     {
-      SourceDimensions = Number("SourceW") is { } width && Number("SourceH") is { } height
+      SourceDimensions = Number(widthField) is { } width && Number(heightField) is { } height
         ? new ImageDimensions(width, height) : null,
-      AppliedScale = Number("Scale"),
+      AppliedScale = Number(scaleField),
     };
     return true;
   }
