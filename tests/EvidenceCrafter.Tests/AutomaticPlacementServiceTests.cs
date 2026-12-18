@@ -620,6 +620,53 @@ public sealed class AutomaticPlacementServiceTests
   }
 
   [TestMethod]
+  public void ManagedShapeMetadata_RequiresExactPrefixAndCompactGuid()
+  {
+    const string id = "0123456789abcdef0123456789ABCDEF";
+    Assert.IsTrue(ManagedShapeMetadata.IsManagedName("EST_IMG_" + id));
+    Assert.IsFalse(ManagedShapeMetadata.IsManagedName("est_img_" + id));
+    Assert.IsFalse(ManagedShapeMetadata.IsManagedName("EST_IMG_" + id + "x"));
+    Assert.IsFalse(ManagedShapeMetadata.IsManagedName("EST_IMG_01234567-89ab-cdef-0123-456789abcdef"));
+  }
+
+  [TestMethod]
+  public void ManagedShapeMetadata_UsesLastValidIdentityAndFirstNumericFields()
+  {
+    const string text = ManagedShapeMetadata.Prefix +
+      "|SourceH=4e2|Side=New|Cell=R5C4|Scale= 0.5 |Unknown=x||SourceW=800|" +
+      "Side=Old|Cell=R1048576C16384|Side=2|Cell=R1048577C4|SourceW=1|SourceH=2|Scale=3|";
+    Assert.IsTrue(ManagedShapeMetadata.TryParse(text, out var parsed));
+    Assert.AreEqual(new ManagedShapeMetadata(1, EvidenceSide.Old, new(1048576, 16384))
+    {
+      SourceDimensions = new(800, 400),
+      AppliedScale = 0.5,
+    }, parsed);
+  }
+
+  [TestMethod]
+  [DataRow("SourceW=|SourceW=800|SourceH=400|Scale=|Scale=1")]
+  [DataRow("SourceW=800|SourceH=NaN|SourceH=400|Scale=Infinity")]
+  [DataRow("SourceW=-1|SourceH=400|Scale=0")]
+  public void ManagedShapeMetadata_InvalidOptionalFieldsDoNotOverrideIdentity(string fields)
+  {
+    Assert.IsTrue(ManagedShapeMetadata.TryParse(
+      ManagedShapeMetadata.Prefix + "Side=New|Cell=R5C4|" + fields, out var parsed));
+    Assert.AreEqual(new ManagedShapeMetadata(1, EvidenceSide.New, new(5, 4)), parsed);
+  }
+
+  [TestMethod]
+  [DataRow("Side=new|Cell=R5C4")]
+  [DataRow("Side=2|Cell=R5C4")]
+  [DataRow("Side=Old|Cell=R0C4")]
+  [DataRow("Side=Old|Cell=R5C16385")]
+  [DataRow("Side=Old|Cell=R5C4C2")]
+  public void ManagedShapeMetadata_RejectsInvalidIdentity(string fields)
+  {
+    Assert.IsFalse(ManagedShapeMetadata.TryParse(ManagedShapeMetadata.Prefix + fields, out var parsed));
+    Assert.IsNull(parsed);
+  }
+
+  [TestMethod]
   public void ContentOccupancy_IgnoresShapeOutsideEvidenceColumns_ButKeepsCrossSideShape()
   {
     var signals = FixtureLoader.LoadLayout("default-final-case.json");

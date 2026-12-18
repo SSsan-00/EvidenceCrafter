@@ -5,6 +5,7 @@ using EvidenceCrafter.Core.Models;
 using EvidenceCrafter.Excel;
 
 var service = new ExcelAutomaticPlacementService();
+var readShapes = args.Contains("--read-shapes");
 AutomaticPlacementImage[] incoming = [new("capture.png", new(120, 60))];
 foreach (var multipleCases in new[] { false, true })
 {
@@ -14,7 +15,8 @@ foreach (var multipleCases in new[] { false, true })
     {
       var row = 5 + i / 2 * 7 + (multipleCases && i >= 2 ? 60 : 0);
       var column = i % 2 == 0 ? 19 : 4;
-      return new SnapshotShape($"撮影📷-{i}", row, row + 3, column, column + 6, true)
+      var name = readShapes ? $"EST_IMG_{i:X32}" : $"撮影📷-{i}";
+      return new SnapshotShape(name, row, row + 3, column, column + 6, true)
       {
         TopPoints = row * 15 + 2, WidthPoints = 120, HeightPoints = 60, SourceDimensions = new(120, 60),
       };
@@ -34,16 +36,31 @@ foreach (var multipleCases in new[] { false, true })
       return result.Succeeded ? result : throw new InvalidOperationException(result.Message);
     }
 
+    Func<object> measure = Analyze;
+    if (readShapes)
+    {
+      var worksheet = new ShapeWorksheet(shapes);
+      var end = multipleCases ? 59 : lastRow;
+      IReadOnlyList<SnapshotShape> Read() => worksheet.Read(3, end);
+      var actual = Read();
+      var expected = shapes.Where(shape => shape.StartRow <= end).ToArray();
+      // Shapes + Count, then Item/TopLeftCell/Address for all and ten more reads per included shape.
+      if (!actual.SequenceEqual(expected) || worksheet.Calls != 2 + 3 * count + 10 * expected.Length)
+        throw new InvalidOperationException($"Unexpected shape snapshot or call count ({worksheet.Calls}).");
+      Console.Write($"read-shapes calls={worksheet.Calls} ");
+      snapshot = snapshot with { Shapes = actual, ShapeScope = (3, end) };
+      measure = Read;
+    }
     var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Analyze())));
     var repetitions = count < 1000 ? 150 : 15;
-    for (var i = 0; i < repetitions * 4; i++) _ = Analyze();
+    for (var i = 0; i < repetitions * 4; i++) _ = measure();
     var samples = new double[21];
     long bytes = 0;
     for (var i = 0; i < samples.Length; i++)
     {
       var start = Stopwatch.GetTimestamp();
       var before = GC.GetAllocatedBytesForCurrentThread();
-      for (var j = 0; j < repetitions; j++) _ = Analyze();
+      for (var j = 0; j < repetitions; j++) _ = measure();
       bytes += GC.GetAllocatedBytesForCurrentThread() - before;
       samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repetitions;
     }
