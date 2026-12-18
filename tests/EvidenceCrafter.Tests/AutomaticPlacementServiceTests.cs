@@ -402,8 +402,8 @@ public sealed class AutomaticPlacementServiceTests
     {
       Shapes =
       [
-        new SnapshotShape("new-1", 5, 10, 4, 10, true) { WidthPoints = 80, HeightPoints = 40, SourceDimensions = new ImageDimensions(100, 50) },
         new SnapshotShape("new-2", 20, 25, 4, 10, true) { WidthPoints = 120, HeightPoints = 60, SourceDimensions = new ImageDimensions(120, 60) },
+        new SnapshotShape("new-1", 5, 10, 4, 10, true) { WidthPoints = 80, HeightPoints = 40, SourceDimensions = new ImageDimensions(100, 50) },
         new SnapshotShape("old-1", 5, 10, 19, 25, true) { WidthPoints = 90, HeightPoints = 45, SourceDimensions = new ImageDimensions(90, 45) },
       ],
     };

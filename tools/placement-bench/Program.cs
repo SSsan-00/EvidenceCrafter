@@ -35,6 +35,20 @@ foreach (var (rows, repetitions) in new[] { (30, 500), (5000, 6) })
   });
 }
 
+var layoutAnalyzer = new CaseLayoutAnalyzer();
+foreach (var (count, repetitions) in new[] { (30, 500), (5000, 6) })
+{
+  var anchors = Enumerable.Range(1, count)
+    .Select(i => new CaseAnchorSignal(i * 3, true, true, false, "1", i.ToString())).ToArray();
+  var signals = new SheetLayoutSignals(count * 3, count * 3 + 2, count * 3 + 2, 3, 32,
+    anchors, [], [], [18]) { NewHeaderColumns = [3] };
+  Measure($"layout/{count}", repetitions, () =>
+  {
+    var result = layoutAnalyzer.Analyze(signals);
+    return result.Layout!.StartRow * 31 + result.Layout.EndRow;
+  });
+}
+
 static void Measure(string name, int repetitions, Func<int> measure)
 {
   for (var i = 0; i < 12; i++) _ = measure();
