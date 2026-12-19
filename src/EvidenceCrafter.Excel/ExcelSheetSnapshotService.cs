@@ -329,10 +329,25 @@ public sealed class ExcelSheetSnapshotService
       captureStage = "reading worksheet values and formulas";
       var useBulkRead = (long)rowCount * columnCount <= MaximumReadCells;
       var values = useBulkRead ? InvokeProperty(usedRange, "Value2") : null;
-      var formulas = useBulkRead ? InvokeProperty(usedRange, "Formula") : null;
+      // Navigation (including maintenance structure) needs the full Value2 read for
+      // headers, but only the A/B formulas for numbering. Keep one live read of each.
+      var formulaColumns = columnCount;
+      object? formulas = null;
+      if (useBulkRead)
+      {
+        if (navigationOnly && firstColumn <= 2 && (long)rowCount * (lastColumn - 2) >= 4_096 &&
+            TryReadCaseNumberFormulas(worksheet, firstRow, lastRow, firstColumn, out formulas))
+        {
+          formulaColumns = 3 - firstColumn;
+        }
+        else
+        {
+          formulas = InvokeProperty(usedRange, "Formula");
+        }
+      }
       captureStage = "reading Case anchors";
       var rawAnchors = useBulkRead
-        ? ReadAnchors(values, formulas, firstRow, firstColumn, rowCount, columnCount)
+        ? ReadAnchors(values, formulas, firstRow, firstColumn, rowCount, columnCount, formulaColumns)
         : ReadScopedAnchors(worksheet, firstRow, lastRow, firstColumn, lastColumn);
       IReadOnlyList<CaseAnchorSignal> anchors = CaseAnchorNormalizer.Normalize(rawAnchors);
       var firstAnchorRow = anchors.Count == 0 ? Math.Max(firstRow, 1) : anchors[0].Row;
@@ -504,6 +519,29 @@ public sealed class ExcelSheetSnapshotService
     }
   }
 
+  private static bool TryReadCaseNumberFormulas(object worksheet, int firstRow, int lastRow, int firstColumn,
+    out object? formulas)
+  {
+    object? range = null;
+    try
+    {
+      range = GetRequiredProperty(worksheet, "Range", $"{ColumnName(firstColumn)}{firstRow}:B{lastRow}");
+      formulas = InvokeProperty(range, "Formula");
+      var rows = lastRow - firstRow + 1;
+      var columns = 3 - firstColumn;
+      return rows == 1 && columns == 1
+        ? formulas is not Array
+        : formulas is Array { Rank: 2 } matrix && matrix.GetLength(0) == rows && matrix.GetLength(1) == columns;
+    }
+    catch (Exception exception) when (IsAutomationFailure(exception))
+    {
+      // If Excel won't supply the narrower range, use the original full read.
+      formulas = null;
+      return false;
+    }
+    finally { ComRelease.Release(range); }
+  }
+
   private static IReadOnlyList<CaseAnchorSignal> ReadScopedAnchors(
     object worksheet, int firstRow, int lastRow, int firstColumn, int lastColumn)
   {
@@ -553,15 +591,17 @@ public sealed class ExcelSheetSnapshotService
     int firstRow,
     int firstColumn,
     int rowCount,
-    int columnCount)
+    int columnCount,
+    int? formulaColumnCount = null)
   {
+    var formulaColumns = formulaColumnCount ?? columnCount;
     var result = new List<CaseAnchorSignal>();
     for (var row = firstRow; row < firstRow + rowCount; row++)
     {
       var hasA = IsNonEmpty(MatrixValue(values, row, 1, firstRow, firstColumn, rowCount, columnCount)) ||
-        IsNonEmpty(MatrixValue(formulas, row, 1, firstRow, firstColumn, rowCount, columnCount));
+        IsNonEmpty(MatrixValue(formulas, row, 1, firstRow, firstColumn, rowCount, formulaColumns));
       var hasB = IsNonEmpty(MatrixValue(values, row, 2, firstRow, firstColumn, rowCount, columnCount)) ||
-        IsNonEmpty(MatrixValue(formulas, row, 2, firstRow, firstColumn, rowCount, columnCount));
+        IsNonEmpty(MatrixValue(formulas, row, 2, firstRow, firstColumn, rowCount, formulaColumns));
       if (!hasA && !hasB)
       {
         continue;

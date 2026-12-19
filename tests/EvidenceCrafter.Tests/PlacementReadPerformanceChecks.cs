@@ -82,6 +82,7 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
       SetCellValue(worksheet, 3, 1, 1);
       SetCellValue(worksheet, 3, 2, 1);
       SetCellValue(worksheet, 243, 2, 2);
+      SetRangeProperty(worksheet, "A243", "Formula", "=\"\"");
       SetCellValue(worksheet, 483, 2, 3);
       shapes = GetRequiredProperty(worksheet, "Shapes");
       for (var index = 0; index < 60; index++)
@@ -119,13 +120,17 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         Assert.AreEqual(new CellReference(485, 4), analysis.Steps[0].Plan.FocusCell);
         Assert.AreEqual("1-3", analysis.CaseLabel);
       });
-      string? expectedLayout = null;
+      var full = snapshotService.Capture(identity, sheetName);
+      Assert.IsTrue(full.Succeeded, full.Message);
+      // An empty string result still has a formula in A; the minor inherits its major.
+      Assert.IsTrue(full.Snapshot!.LayoutSignals.Anchors.Single(anchor => anchor.Row == 243).HasValueInColumnA);
+      var expectedLayout = System.Text.Json.JsonSerializer.Serialize(full.Snapshot.LayoutSignals);
       CheckPlacementRead("navigation-snapshot/60-shapes", () =>
       {
         var captured = snapshotService.CaptureForNavigation(identity, sheetName);
         Assert.IsTrue(captured.Succeeded, captured.Message);
         Assert.HasCount(60, captured.Snapshot!.Shapes);
-        expectedLayout ??= System.Text.Json.JsonSerializer.Serialize(captured.Snapshot.LayoutSignals);
+        Assert.AreEqual(expectedLayout, System.Text.Json.JsonSerializer.Serialize(captured.Snapshot.LayoutSignals));
       });
       CheckPlacementRead("navigation-structure/60-shapes", () =>
       {
