@@ -99,6 +99,8 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         var full = new ExcelSheetSnapshotService().Capture(identity, "OtherTarget");
         var scoped = new ExcelSheetSnapshotService().Capture(identity, "OtherTarget", scopeCaseLabel: "1-1", scopeShapes: true);
         Assert.IsTrue(full.Succeeded, full.Message); Assert.IsTrue(scoped.Succeeded, scoped.Message);
+        // The snapshot and safety scans share DISPID bindings. Check against named Excel calls too.
+        CollectionAssert.AreEqual(ReadIndividualShapeBounds(shapes), full.Snapshot!.Shapes.ToArray());
         var scope = scoped.Snapshot!.ShapeScope!.Value;
         CollectionAssert.AreEquivalent(full.Snapshot!.Shapes.Where(item => item.EndRow >= scope.FirstRow && item.StartRow <= scope.LastRow).ToArray(), scoped.Snapshot.Shapes.ToArray());
         var outside = full.Snapshot.Shapes.First(item => item.StartRow > scope.LastRow);
@@ -118,10 +120,12 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
       }
       finally { Release(shapes); }
 
-      foreach (var fault in new[] { "Backup.Add", "Backup.Copy", "Backup.SaveAs", "Dependencies.Pre", "Rows.BeforeMutation", "Rows.AfterMutation", "PostDeleteFingerprint", "Dependencies.Post", "Rows.Delete.Unknown", "PostDelete.ManagedFailure", "Rows.FinalSafety.Block", "Rows.FinalSafety.Expand", "Paired.Insert.Unknown", "Paired.Delete.Unknown", "None" })
+      foreach (var fault in new[] { "Backup.Add", "Backup.Copy", "Backup.SaveAs", "Dependencies.Pre", "Rows.BeforeMutation", "Rows.AfterMutation", "PostDeleteFingerprint", "Dependencies.Post", "Rows.Delete.Unknown", "PostDelete.ManagedFailure", "Rows.FinalSafety.Block", "Rows.FinalSafety.Expand", "Rows.FinalSafety.Shape", "Paired.Insert.Unknown", "Paired.Delete.Unknown", "None" })
       {
         var target = InvokeMethod(sheets, "Add")!;
         RowDeletionSnapshot? backup = null;
+        object? movingShape = null;
+        var moved = false;
         try
         {
           SetProperty(target, "Name", "FaultTarget");
@@ -140,6 +144,13 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           SetRangeProperty(target, "A9:F9", "RowHeight", 31.5);
           SetProperty(application, "SheetsInNewWorkbook", 3);
           var service = new ExcelRowMutationService();
+          if (fault == "Rows.FinalSafety.Shape")
+          {
+            // Same collection, shape and count on both scans. Only its bounds change.
+            var drawings = GetRequiredProperty(target, "Shapes");
+            try { movingShape = InvokeMethod(drawings, "AddShape", 1, 100f, 500f, 20f, 10f); }
+            finally { ReleaseOnce(drawings); }
+          }
           if (fault.StartsWith("Paired.", StringComparison.Ordinal))
           {
             var placed = new ExcelImagePlacementService().PlaceImage(identity, "FaultTarget", new CellReference(4, 4), EvidenceSide.New, imagePath, new ImageDimensions(120, 80), availableWidthPoints: 120);
@@ -160,6 +171,17 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           ExcelRowMutationService.StageReached = stage =>
           {
             if (fault == "Rows.FinalSafety.Block" && stage == "Rows.FinalSafety") SetCellValue(target, 9, 6, "written during backup");
+            if (movingShape is not null && stage == "Rows.FinalSafety")
+            {
+              var cell = GetRequiredProperty(target, "Cells", 9, 6);
+              try
+              {
+                var top = Convert.ToSingle(GetRequiredProperty(cell, "Top"), CultureInfo.InvariantCulture);
+                SetProperty(movingShape, "Top", top + 1);
+                moved = true;
+              }
+              finally { ReleaseOnce(cell); }
+            }
             if (fault == "Rows.FinalSafety.Expand" && stage == "Rows.FinalSafety")
             {
               var inserted = GetRequiredProperty(target, "Rows", 9);
@@ -176,8 +198,9 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           var result = service.DeleteTrailingRowsWithSnapshot(identity, "FaultTarget", 3, 12, 4);
           backup = result.DeletionSnapshot;
           ExcelRowMutationService.StageReached = null; ExcelRowMutationService.StageMeasured = null;
-          if (fault is "Rows.FinalSafety.Block" or "Rows.FinalSafety.Expand")
+          if (fault is "Rows.FinalSafety.Block" or "Rows.FinalSafety.Expand" or "Rows.FinalSafety.Shape")
           {
+            if (fault == "Rows.FinalSafety.Shape") Assert.IsTrue(moved);
             Assert.IsTrue(result.Succeeded && !result.Changed, result.Message);
             Assert.IsFalse(result.MutationMayHaveOccurred);
             Assert.IsNull(backup);
@@ -233,6 +256,7 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         finally
         {
           ExcelRowMutationService.StageReached = null; ExcelRowMutationService.StageMeasured = null;
+          ReleaseOnce(movingShape);
           if (backup is not null)
           {
             backup.Dispose();

@@ -859,15 +859,15 @@ public sealed class ExcelRowMutationService
         object? bottomRightCell = null;
         try
         {
-          shape = InvokeMethod(shapes, "Item", index) ??
+          shape = ExcelShapeDispatch.Item(shapes, index) ??
             throw new InvalidOperationException("The worksheet Shape could not be resolved.");
-          topLeftCell = GetRequiredProperty(shape, "TopLeftCell");
+          topLeftCell = ExcelShapeDispatch.TopLeftCell(shape);
           topReads++;
-          var shapeStartRow = Convert.ToInt32(GetRequiredProperty(topLeftCell, "Row"), CultureInfo.InvariantCulture);
+          var shapeStartRow = ExcelShapeDispatch.Row(topLeftCell);
           if (shapeStartRow > lastRow) continue;
-          bottomRightCell = GetRequiredProperty(shape, "BottomRightCell");
+          bottomRightCell = ExcelShapeDispatch.BottomRightCell(shape);
           bottomReads++;
-          var shapeEndRow = Convert.ToInt32(GetRequiredProperty(bottomRightCell, "Row"), CultureInfo.InvariantCulture);
+          var shapeEndRow = ExcelShapeDispatch.Row(bottomRightCell);
           if (managedLayout is not null && managedSides is not null &&
             shapeStartRow <= managedLayout.EndRow && shapeEndRow >= managedLayout.StartRow + 1 &&
             ManagedShapeMetadata.IsManagedName(Convert.ToString(GetRequiredProperty(shape, "Name"), CultureInfo.InvariantCulture) ?? string.Empty) &&
