@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -19,6 +20,7 @@ namespace EvidenceCrafter.Excel;
 public sealed class ExcelRowMutationService
 {
   private const int MaximumDependencyCells = 250_000;
+  private const int MinimumShapesToEnumerate = 200;
   [ThreadStatic] internal static Action<string, double>? StageMeasured;
   [ThreadStatic] internal static Action<string>? StageReached;
   [ThreadStatic] internal static Action<int, int>? ShapeBoundsReadObserved;
@@ -842,16 +844,25 @@ public sealed class ExcelRowMutationService
   }
 
   private static HashSet<int> ReadRowsWithShapes(object worksheet, int firstRow, int lastRow,
-    EvidenceCaseLayout? managedLayout = null, HashSet<EvidenceSide>? managedSides = null)
+    EvidenceCaseLayout? managedLayout = null, HashSet<EvidenceSide>? managedSides = null) =>
+    ReadRowsWithShapesCore(worksheet, firstRow, lastRow, managedLayout, managedSides,
+      allowEnumeration: managedLayout is not null && Marshal.IsComObject(worksheet));
+
+  internal static HashSet<int> ReadRowsWithShapesCore(object worksheet, int firstRow, int lastRow,
+    EvidenceCaseLayout? managedLayout, HashSet<EvidenceSide>? managedSides, bool allowEnumeration)
   {
     var result = new HashSet<int>();
     var topReads = 0;
     var bottomReads = 0;
     object? shapes = null;
+    IEnumerator? enumerator = null;
     try
     {
       shapes = GetRequiredProperty(worksheet, "Shapes");
-      var count = Convert.ToInt32(GetRequiredProperty(shapes, "Count"), CultureInfo.InvariantCulture);
+      var count = ShapeCount(shapes);
+      if (allowEnumeration && count >= MinimumShapesToEnumerate && shapes is IEnumerable collection)
+        enumerator = OpenShapeEnumerator(collection);
+
       for (var index = 1; index <= count; index++)
       {
         object? shape = null;
@@ -859,7 +870,9 @@ public sealed class ExcelRowMutationService
         object? bottomRightCell = null;
         try
         {
-          shape = ExcelShapeDispatch.Item(shapes, index) ??
+          if (enumerator is not null && !enumerator.MoveNext())
+            throw new InvalidOperationException("Excel returned too few Shapes.");
+          shape = (enumerator is null ? ExcelShapeDispatch.Item(shapes, index) : enumerator.Current) ??
             throw new InvalidOperationException("The worksheet Shape could not be resolved.");
           topLeftCell = ExcelShapeDispatch.TopLeftCell(shape);
           topReads++;
@@ -892,17 +905,58 @@ public sealed class ExcelRowMutationService
         }
       }
 
+      if (enumerator is not null)
+      {
+        if (enumerator.MoveNext())
+        {
+          ComRelease.Release(enumerator.Current);
+          throw new InvalidOperationException("Excel returned too many Shapes.");
+        }
+        if (ShapeCount(shapes) != count)
+          throw new InvalidOperationException("The worksheet Shape count changed during inspection.");
+      }
       return result;
     }
-    catch (Exception exception) when (IsAutomationFailure(exception))
+    catch (Exception exception) when (IsAutomationFailure(exception) ||
+      exception is InvalidComObjectException or InvalidCastException or NotSupportedException or OverflowException or FormatException)
     {
       managedSides?.Clear();
       return AllRows(firstRow, lastRow);
     }
     finally
     {
-      ComRelease.Release(shapes);
-      ShapeBoundsReadObserved?.Invoke(topReads, bottomReads);
+      try
+      {
+        // The CLR can wrap a COM enumerator in a managed adapter.
+        if (enumerator is ICustomAdapter adapter) ComRelease.Release(adapter.GetUnderlyingObject());
+        else if (enumerator is not null && Marshal.IsComObject(enumerator)) ComRelease.Release(enumerator);
+        else (enumerator as IDisposable)?.Dispose();
+      }
+      finally
+      {
+        ComRelease.Release(shapes);
+        ShapeBoundsReadObserved?.Invoke(topReads, bottomReads);
+      }
+    }
+  }
+
+  private static int ShapeCount(object shapes)
+  {
+    var count = Convert.ToInt32(GetRequiredProperty(shapes, "Count"), CultureInfo.InvariantCulture);
+    return count >= 0 ? count : throw new InvalidOperationException("Invalid worksheet Shape count.");
+  }
+
+  private static IEnumerator? OpenShapeEnumerator(IEnumerable collection)
+  {
+    // Only an unsupported enumerator can fall back to Item. Never retry a partial scan.
+    try
+    {
+      return collection.GetEnumerator() ?? throw new InvalidOperationException("Missing Shape enumerator.");
+    }
+    catch (Exception exception) when (exception is NotSupportedException or MissingMemberException ||
+      exception is COMException { HResult: unchecked((int)0x80020003) }) // DISP_E_MEMBERNOTFOUND
+    {
+      return null;
     }
   }
 

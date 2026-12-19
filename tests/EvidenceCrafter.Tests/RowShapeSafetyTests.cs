@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using EvidenceCrafter.Core.Models;
@@ -87,6 +88,74 @@ public sealed class RowShapeSafetyTests
     Assert.AreEqual(1, image.Failures);
   }
 
+  [TestMethod]
+  public void Enumeration_MatchesIndexedSafetyAndReadsEveryShapeAgainAfterMovement()
+  {
+    var moving = new Shape(13, 14, 4) { Managed = false };
+    var sheet = LargeSheet(moving);
+    var drawings = sheet.Shapes;
+    var sides = new HashSet<EvidenceSide>();
+    var indexed = Capture(sheet, sides, out _);
+    Assert.AreEqual(200, drawings.ItemReads, "Managed sheets must stay on Item by default.");
+    Assert.AreEqual(0, drawings.Enumerations);
+
+    var first = Enumerate(sheet, out var firstSides);
+    CollectionAssert.AreEquivalent(indexed.Where(row => row.HasShape).Select(row => row.Row).ToArray(), first.ToArray());
+    CollectionAssert.AreEquivalent(sides.ToArray(), firstSides.ToArray());
+    Assert.HasCount(2, firstSides);
+    Assert.AreEqual(0, moving.BottomReads);
+
+    moving.Start = 11;
+    var second = Enumerate(sheet, out var secondSides);
+    CollectionAssert.AreEquivalent(new[] { 3, 4, 5, 11, 12 }, second.ToArray());
+    Assert.HasCount(2, secondSides);
+    Assert.AreEqual(1, moving.BottomReads);
+    Assert.AreEqual(2, drawings.Enumerations);
+    Assert.AreEqual(2, drawings.Disposals);
+    Assert.AreEqual(200, drawings.ItemReads);
+  }
+
+  [TestMethod]
+  [DataRow("Truncated")]
+  [DataRow("Extra")]
+  [DataRow("Null")]
+  [DataRow("MoveNext")]
+  [DataRow("FinalMoveNext")]
+  [DataRow("CountChanged")]
+  [DataRow("CountFailed")]
+  [DataRow("TopLeftCell")]
+  [DataRow("GetEnumerator")]
+  [DataRow("NullEnumerator")]
+  public void Enumeration_IncompleteReadBlocksAllRowsAndDiscardsSidesWithoutRetry(string failure)
+  {
+    var sheet = LargeSheet(new Shape(7, 8, 4) { Failure = failure });
+    sheet.Shapes.Failure = failure;
+    var rows = Enumerate(sheet, out var sides);
+    CollectionAssert.AreEquivalent(Enumerable.Range(3, 10).ToArray(), rows.ToArray());
+    Assert.IsEmpty(sides);
+    Assert.AreEqual(0, sheet.Shapes.ItemReads);
+    Assert.AreEqual(1, sheet.Shapes.Enumerations);
+    Assert.AreEqual(failure is "GetEnumerator" or "NullEnumerator" ? 0 : 1, sheet.Shapes.Disposals);
+  }
+
+  [TestMethod]
+  public void Enumeration_SmallOrUnsupportedCollectionUsesItem()
+  {
+    var small = new Sheet(new Shape(4, 4, 4));
+    CollectionAssert.AreEquivalent(new[] { 4 }, Enumerate(small, out _).ToArray());
+    Assert.AreEqual(0, small.Shapes.Enumerations);
+    var large = LargeSheet(new Shape(8, 9, 4));
+    large.Shapes.Failure = "Unsupported";
+    CollectionAssert.AreEquivalent(new[] { 3, 4, 5, 8, 9 }, Enumerate(large, out _).ToArray());
+    Assert.AreEqual(200, large.Shapes.ItemReads);
+  }
+
+  private static Sheet LargeSheet(Shape last) =>
+    new([new Shape(1, 4, 4), new Shape(5, 5, 19), .. Enumerable.Range(1, 197).Select(i => new Shape(12 + i, 13 + i, 4)), last]);
+
+  private static HashSet<int> Enumerate(Sheet sheet, out HashSet<EvidenceSide> sides) =>
+    ExcelRowMutationService.ReadRowsWithShapesCore(sheet, 3, 12, Layout, sides = [], allowEnumeration: true);
+
   private static IReadOnlyList<RowSafetyState> Capture(Sheet sheet, HashSet<EvidenceSide>? sides, out int last)
   {
     var read = typeof(ExcelRowMutationService).GetMethod("CaptureRowSafetySnapshot", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -107,10 +176,48 @@ public sealed class RowShapeSafetyTests
     public DrawingCollection Shapes { get; } = new(shapes);
   }
 
-  private sealed class DrawingCollection(Shape[] items)
+  private sealed class DrawingCollection(Shape[] items) : IEnumerable
   {
-    public int Count => items.Length;
-    public Shape? Item(int index) => items[index - 1].Read("Item", items[index - 1], "NullItem");
+    public string? Failure;
+    public int ItemReads, Enumerations, Disposals;
+    public int Count => Enumerations == 0 ? items.Length : Failure switch
+    {
+      "CountChanged" => items.Length + 1,
+      "CountFailed" => throw new COMException(),
+      _ => items.Length,
+    };
+
+    public Shape? Item(int index)
+    {
+      ItemReads++;
+      return items[index - 1].Read("Item", items[index - 1], "NullItem");
+    }
+
+    public IEnumerator GetEnumerator()
+    {
+      Enumerations++;
+      return Failure switch
+      {
+        "Unsupported" => throw new NotSupportedException(),
+        "GetEnumerator" => throw new COMException(),
+        "NullEnumerator" => null!,
+        _ => Drawings(),
+      };
+    }
+
+    private IEnumerator Drawings()
+    {
+      try
+      {
+        for (var i = 0; i < items.Length - 1; i++) yield return items[i];
+        if (Failure == "Truncated") yield break;
+        if (Failure == "MoveNext") throw new COMException();
+        yield return Failure == "Null" ? null : items[^1];
+        if (Failure == "Extra") yield return items[0];
+        if (Failure == "FinalMoveNext") throw new COMException();
+      }
+      finally { Disposals++; }
+    }
   }
 
   private sealed class Shape(int start, int end, int column)
