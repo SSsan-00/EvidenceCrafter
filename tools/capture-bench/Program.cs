@@ -44,8 +44,10 @@ foreach (var multipleCases in new[] { false, true })
       IReadOnlyList<SnapshotShape> Read() => worksheet.Read(3, end);
       var actual = Read();
       var expected = shapes.Where(shape => shape.StartRow <= end).ToArray();
-      // Shapes + Count, then Item/TopLeftCell/Address for all and ten more reads per included shape.
-      if (!actual.SequenceEqual(expected) || worksheet.Calls != 2 + 3 * count + 10 * expected.Length)
+      // Shapes + Count, three calls per shape, eight more per included image, then shared cell origins.
+      var originReads = expected.Select(shape => shape.StartRow).Distinct().Count() +
+        expected.Select(shape => shape.StartColumn).Distinct().Count();
+      if (!actual.SequenceEqual(expected) || worksheet.Calls != 2 + 3 * count + 8 * expected.Length + originReads)
         throw new InvalidOperationException($"Unexpected shape snapshot or call count ({worksheet.Calls}).");
       Console.Write($"read-shapes calls={worksheet.Calls} ");
       snapshot = snapshot with { Shapes = actual, ShapeScope = (3, end) };

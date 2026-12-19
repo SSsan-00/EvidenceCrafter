@@ -714,6 +714,10 @@ public sealed class ExcelSheetSnapshotService
     // ponytail: O(N) live bounds scan; use an Excel-side batch reader only if this remains the measured bottleneck.
     object? shapes = null;
     var result = new List<SnapshotShape>();
+    // On this unmerged sheet, cells share Top by row and Left by column.
+    // Keep only the measured origins for this scan. Each shape still supplies its own bounds and geometry.
+    var rowTops = new Dictionary<int, double>();
+    var columnLefts = new Dictionary<int, double>();
     var topReads = 0;
     var bottomReads = 0;
     try
@@ -765,13 +769,12 @@ public sealed class ExcelSheetSnapshotService
           {
             TopPoints = top,
             VerticalOffsetPoints = isManaged
-              ? top -
-                Convert.ToDouble(GetRequiredProperty(topLeft, "Top"), CultureInfo.InvariantCulture) : 2,
+              ? top - ReadCellOrigin(topLeft, "Top", rowTops, start.Row) : 2,
             WidthPoints = Convert.ToDouble(GetRequiredProperty(shape, "Width"), CultureInfo.InvariantCulture),
             HeightPoints = Convert.ToDouble(GetRequiredProperty(shape, "Height"), CultureInfo.InvariantCulture),
             HorizontalOffsetPoints = isManaged
               ? Convert.ToDouble(GetRequiredProperty(shape, "Left"), CultureInfo.InvariantCulture) -
-                Convert.ToDouble(GetRequiredProperty(topLeft, "Left"), CultureInfo.InvariantCulture) : 0,
+                ReadCellOrigin(topLeft, "Left", columnLefts, start.Column) : 0,
             SourceDimensions = metadata?.SourceDimensions,
           });
         }
@@ -790,6 +793,14 @@ public sealed class ExcelSheetSnapshotService
     finally
     {
       ComRelease.Release(shapes);
+    }
+
+    static double ReadCellOrigin(object cell, string property, Dictionary<int, double> origins, int index)
+    {
+      if (origins.TryGetValue(index, out var origin)) return origin;
+      origin = Convert.ToDouble(GetRequiredProperty(cell, property), CultureInfo.InvariantCulture);
+      if (double.IsFinite(origin)) origins.Add(index, origin);
+      return origin;
     }
   }
 
