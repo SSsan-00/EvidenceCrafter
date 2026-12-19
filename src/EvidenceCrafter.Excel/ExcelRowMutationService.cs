@@ -1673,6 +1673,7 @@ public sealed class ExcelRowMutationService
       {
         throw new InvalidOperationException("行状態の安全確認範囲が250,000セルを超えるため、履歴操作を中止しました。");
       }
+      var cellsProperty = FingerprintPropertyName(worksheet, "Cells");
       object? values = null, formulas = null, numberFormat = null, wrapText = null;
       object? horizontalAlignment = null, verticalAlignment = null;
       object? fontName = null, fontSize = null, fontBold = null, fontItalic = null, fontColor = null;
@@ -1684,22 +1685,22 @@ public sealed class ExcelRowMutationService
       var hasFormulas = false;
       try
       {
-        blockFirst = InvokeProperty(worksheet, "Cells", startRow, firstColumn);
-        blockLast = InvokeProperty(worksheet, "Cells", checked(startRow + count - 1), checked(firstColumn + columnCount - 1));
+        blockFirst = InvokeProperty(worksheet, cellsProperty, startRow, firstColumn);
+        blockLast = InvokeProperty(worksheet, cellsProperty, checked(startRow + count - 1), checked(firstColumn + columnCount - 1));
         fingerprintBlock = GetRequiredProperty(worksheet, "Range", blockFirst!, blockLast!);
-        hasValues = TryGetProperty(fingerprintBlock, "Value2", out values) && IsFingerprintMatrix(values, count, columnCount);
-        hasFormulas = TryGetProperty(fingerprintBlock, "Formula", out formulas) && IsFingerprintMatrix(formulas, count, columnCount);
+        hasValues = TryGetFingerprintProperty(fingerprintBlock, "Value2", out values) && IsFingerprintMatrix(values, count, columnCount);
+        hasFormulas = TryGetFingerprintProperty(fingerprintBlock, "Formula", out formulas) && IsFingerprintMatrix(formulas, count, columnCount);
         numberFormat = ReadUniformFingerprintProperty<string>(fingerprintBlock, "NumberFormat");
         wrapText = ReadUniformFingerprintProperty<bool>(fingerprintBlock, "WrapText");
         horizontalAlignment = ReadUniformFingerprintProperty<int>(fingerprintBlock, "HorizontalAlignment");
         verticalAlignment = ReadUniformFingerprintProperty<int>(fingerprintBlock, "VerticalAlignment");
-        if (TryGetProperty(fingerprintBlock, "Style", out blockStyle) && blockStyle is not null &&
+        if (TryGetFingerprintProperty(fingerprintBlock, "Style", out blockStyle) && blockStyle is not null &&
           (blockStyle is string || Marshal.IsComObject(blockStyle)))
         {
           style = Convert.ToString(blockStyle, CultureInfo.InvariantCulture);
           StageMeasured?.Invoke("Fingerprint.Style.Bulk", 0);
         }
-        if (TryGetProperty(fingerprintBlock, "Font", out blockFont) && blockFont is not null)
+        if (TryGetFingerprintProperty(fingerprintBlock, "Font", out blockFont) && blockFont is not null)
         {
           fontName = ReadUniformFingerprintProperty<string>(blockFont, "Name");
           fontSize = ReadUniformFingerprintProperty<double>(blockFont, "Size");
@@ -1707,15 +1708,15 @@ public sealed class ExcelRowMutationService
           fontItalic = ReadUniformFingerprintProperty<bool>(blockFont, "Italic");
           fontColor = ReadUniformFingerprintProperty<double>(blockFont, "Color");
         }
-        if (TryGetProperty(fingerprintBlock, "Interior", out blockInterior) && blockInterior is not null)
+        if (TryGetFingerprintProperty(fingerprintBlock, "Interior", out blockInterior) && blockInterior is not null)
         {
           interiorColor = ReadUniformFingerprintProperty<double>(blockInterior, "Color");
           // Interior.Color also returns zero for mixed fills; black must use cell reads.
           if (interiorColor is 0d) interiorColor = null;
           interiorPattern = ReadUniformFingerprintProperty<int>(blockInterior, "Pattern");
         }
-        if (TryGetProperty(fingerprintBlock, "FormatConditions", out blockConditions) && blockConditions is not null)
-          noFormatConditions = TryGetProperty(blockConditions, "Count", out var conditionCount) && conditionCount is 0;
+        if (TryGetFingerprintProperty(fingerprintBlock, "FormatConditions", out blockConditions) && blockConditions is not null)
+          noFormatConditions = TryGetFingerprintProperty(blockConditions, "Count", out var conditionCount) && conditionCount is 0;
         noValidation = RangeHasNoValidation(fingerprintBlock);
       }
       catch (Exception exception) when (IsAutomationFailure(exception))
@@ -1746,12 +1747,13 @@ public sealed class ExcelRowMutationService
       }
 
       rows = GetRequiredProperty(worksheet, "Rows");
+      var itemProperty = FingerprintPropertyName(rows, "Item");
       for (var row = startRow; row < checked(startRow + count); row++)
       {
         object? wholeRow = null;
         try
         {
-          wholeRow = InvokeProperty(rows, "Item", row);
+          wholeRow = InvokeProperty(rows, itemProperty, row);
           AppendFingerprintProperty(builder, wholeRow, "RowHeight");
           AppendFingerprintProperty(builder, wholeRow, "Hidden");
           AppendFingerprintProperty(builder, wholeRow, "OutlineLevel");
@@ -1773,7 +1775,7 @@ public sealed class ExcelRowMutationService
           {
             if (!canReadCellsInBulk)
             {
-              cell = InvokeProperty(worksheet, "Cells", row, column);
+              cell = InvokeProperty(worksheet, cellsProperty, row, column);
               StageMeasured?.Invoke("Fingerprint.CellFallback", 0);
             }
             if (hasValues) AppendFingerprintValue(builder, MatrixValue(values, row - startRow, column - firstColumn, count, columnCount));
@@ -1787,7 +1789,7 @@ public sealed class ExcelRowMutationService
               uniformValue: wrapText ?? columnFormats?[column - firstColumn].WrapText);
             AppendFingerprintProperty(builder, cell, "HorizontalAlignment", reportFallback: true, uniformValue: horizontalAlignment);
             AppendFingerprintProperty(builder, cell, "VerticalAlignment", reportFallback: true, uniformValue: verticalAlignment);
-            if (hasUniformFont || (TryGetProperty(cell!, "Font", out font) && font is not null))
+            if (hasUniformFont || (TryGetFingerprintProperty(cell!, "Font", out font) && font is not null))
             {
               if (!hasUniformFont) StageMeasured?.Invoke("Fingerprint.Font.CellFallback", 0);
               AppendFingerprintProperty(builder, font, "Name", reportFallback: true, uniformValue: fontName);
@@ -1796,14 +1798,14 @@ public sealed class ExcelRowMutationService
               AppendFingerprintProperty(builder, font, "Italic", reportFallback: true, uniformValue: fontItalic);
               AppendFingerprintProperty(builder, font, "Color", uniformValue: fontColor);
             }
-            if (hasUniformInterior || (TryGetProperty(cell!, "Interior", out interior) && interior is not null))
+            if (hasUniformInterior || (TryGetFingerprintProperty(cell!, "Interior", out interior) && interior is not null))
             {
               if (!hasUniformInterior) StageMeasured?.Invoke("Fingerprint.Interior.CellFallback", 0);
               AppendFingerprintProperty(builder, interior, "Color", uniformValue: interiorColor);
               AppendFingerprintProperty(builder, interior, "Pattern", uniformValue: interiorPattern);
             }
             if (noValidation) builder.Append("<unsupported>;<unsupported>;<unsupported>;");
-            else if (TryGetProperty(cell!, "Validation", out validation) && validation is not null)
+            else if (TryGetFingerprintProperty(cell!, "Validation", out validation) && validation is not null)
             {
               StageMeasured?.Invoke("Fingerprint.Validation.CellFallback", 0);
               AppendFingerprintProperty(builder, validation, "Type");
@@ -1811,7 +1813,7 @@ public sealed class ExcelRowMutationService
               AppendFingerprintProperty(builder, validation, "Formula2");
             }
             if (noFormatConditions) AppendFingerprintValue(builder, 0);
-            else if (TryGetProperty(cell!, "FormatConditions", out conditions) && conditions is not null)
+            else if (TryGetFingerprintProperty(cell!, "FormatConditions", out conditions) && conditions is not null)
             {
               AppendFingerprintProperty(builder, conditions, "Count");
             }
@@ -1863,6 +1865,7 @@ public sealed class ExcelRowMutationService
   private static (object? NumberFormat, object? WrapText)[] ReadColumnFingerprintFormats(
     object block, int columnCount, bool readNumberFormat, bool readWrapText)
   {
+    var columnsProperty = FingerprintPropertyName(block, "Columns");
     var result = new (object? NumberFormat, object? WrapText)[columnCount];
     for (var index = 0; index < columnCount; index++)
     {
@@ -1870,7 +1873,7 @@ public sealed class ExcelRowMutationService
       try
       {
         // Limit each read to the fingerprint rows, not the entire worksheet column.
-        column = GetRequiredProperty(block, "Columns", index + 1);
+        column = GetRequiredProperty(block, columnsProperty, index + 1);
         if (readNumberFormat) result[index].NumberFormat = ReadUniformFingerprintProperty<string>(column, "NumberFormat");
         if (readWrapText) result[index].WrapText = ReadUniformFingerprintProperty<bool>(column, "WrapText");
       }
@@ -1883,10 +1886,52 @@ public sealed class ExcelRowMutationService
     return result;
   }
 
+  // Excel type library DISPIDs, scoped to the fingerprint reader. Skip name lookup
+  // only. Keep each live Invoke, including failures, and the original stage names.
+  private static string FingerprintPropertyName(object target, string name) =>
+    target is null || !Marshal.IsComObject(target) ? name : name switch
+    {
+      "Cells" => "[DISPID=238]", // Worksheet
+      // Range
+      "Item" => "[DISPID=170]",
+      "Columns" => "[DISPID=241]",
+      "RowHeight" => "[DISPID=272]",
+      "Hidden" => "[DISPID=268]",
+      "OutlineLevel" => "[DISPID=271]",
+      "PageBreak" => "[DISPID=255]",
+      "Value2" => "[DISPID=1388]",
+      "Formula" => "[DISPID=261]",
+      "NumberFormat" => "[DISPID=193]",
+      "Style" => "[DISPID=260]",
+      "WrapText" => "[DISPID=276]",
+      "HorizontalAlignment" => "[DISPID=136]",
+      "VerticalAlignment" => "[DISPID=137]",
+      "Font" => "[DISPID=146]",
+      "Interior" => "[DISPID=129]",
+      "Validation" => "[DISPID=1387]",
+      "FormatConditions" => "[DISPID=1392]",
+      // Font and Interior share Color.
+      "Name" => "[DISPID=110]",
+      "Size" => "[DISPID=104]",
+      "Bold" => "[DISPID=96]",
+      "Italic" => "[DISPID=101]",
+      "Color" => "[DISPID=99]",
+      "Pattern" => "[DISPID=95]",
+      // Validation and FormatConditions
+      "Type" => "[DISPID=108]",
+      "Formula1" => "[DISPID=1579]",
+      "Formula2" => "[DISPID=1580]",
+      "Count" => "[DISPID=118]",
+      _ => name,
+    };
+
+  private static bool TryGetFingerprintProperty(object target, string name, out object? value) =>
+    TryGetProperty(target, FingerprintPropertyName(target, name), out value);
+
   private static object? ReadUniformFingerprintProperty<T>(object target, string propertyName)
   {
     // Mixed or unreadable properties must retain the original per-cell reads.
-    if (!TryGetProperty(target, propertyName, out var value) || value is not T) return null;
+    if (!TryGetFingerprintProperty(target, propertyName, out var value) || value is not T) return null;
     StageMeasured?.Invoke($"Fingerprint.{propertyName}.Bulk", 0);
     return value;
   }
@@ -1908,7 +1953,7 @@ public sealed class ExcelRowMutationService
 
     try
     {
-      builder.Append(Convert.ToString(GetRequiredProperty(target, propertyName), CultureInfo.InvariantCulture)).Append(';');
+      builder.Append(Convert.ToString(GetRequiredProperty(target, FingerprintPropertyName(target, propertyName)), CultureInfo.InvariantCulture)).Append(';');
     }
     catch (Exception exception) when (IsAutomationFailure(exception))
     {
