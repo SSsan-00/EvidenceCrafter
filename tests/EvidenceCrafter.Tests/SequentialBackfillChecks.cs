@@ -7,6 +7,58 @@ namespace EvidenceCrafter.Tests;
 public sealed partial class ExcelSessionCatalogIntegrationTests
 {
   [TestMethod]
+  public void SameSide_RechecksPreviewAndAppendsBatchAcrossRowInsertions() =>
+    RunSupervisedScenario(Scenario.SequentialBackfill, (sheet, identity, path) =>
+    {
+      SetRangeProperty(sheet, "A1:AF100", "NumberFormat", "0.00");
+      SetRangeProperty(sheet, "A1:AF100", "RowHeight", 15);
+      SetCellValue(sheet, 2, 3, "NEW");
+      SetCellValue(sheet, 2, 18, "OLD");
+      SetCellValue(sheet, 3, 1, 1);
+      SetCellValue(sheet, 3, 2, 1);
+      SetCellValue(sheet, 13, 1, 1);
+      SetCellValue(sheet, 13, 2, 2);
+      using (var bitmap = new Bitmap(120, 80)) bitmap.Save(path, ImageFormat.Png);
+      var image = new AutomaticPlacementImage(path, new(120, 80));
+      var service = new ExcelAutomaticPlacementService();
+      var placed = new List<AutomaticPlacedImage>();
+      foreach (var count in new[] { 1, 1, 3 })
+      {
+        var images = Enumerable.Repeat(image, count).ToArray();
+        var preview = service.Analyze(identity, "OtherTarget", EvidenceSide.New, images, requestedCaseLabel: "1-1");
+        Assert.IsTrue(preview.Succeeded, preview.Message);
+        var previewRow = preview.Steps[0].Plan.StartRow;
+        if (placed.Count == 1) SetCellValue(sheet, previewRow, 4, "edited after preview");
+        var result = service.PlaceImages(identity, "OtherTarget", EvidenceSide.New, images,
+          preparedAnalysis: preview, requestedCaseLabel: "1-1");
+        Assert.IsTrue(result.Succeeded, result.Message);
+        Assert.HasCount(count, result.PlacedImages);
+        Assert.IsGreaterThanOrEqualTo(count, result.AppliedInsertions.Count);
+        if (placed.Count == 1) Assert.IsGreaterThan(previewRow, result.PlacedImages[0].FocusCell.Row);
+        placed.AddRange(result.PlacedImages);
+      }
+
+      var captured = new ExcelSheetSnapshotService().Capture(identity, "OtherTarget", scopeCaseLabel: "1-1",
+        scopeShapes: true);
+      Assert.IsTrue(captured.Succeeded, captured.Message);
+      var snapshot = captured.Snapshot!;
+      var shapes = GetRequiredProperty(sheet, "Shapes");
+      try { CollectionAssert.AreEqual(ReadIndividualShapeBounds(shapes), snapshot.Shapes.ToArray()); }
+      finally { Release(shapes); }
+      Assert.HasCount(placed.Count, snapshot.Shapes);
+      var previousEnd = 2;
+      foreach (var imagePlaced in placed)
+      {
+        var actual = snapshot.Shapes.Single(shape => shape.Name == imagePlaced.ShapeName);
+        Assert.IsTrue(actual.IsManagedImage);
+        Assert.AreEqual(imagePlaced.FocusCell, new CellReference(actual.StartRow, actual.StartColumn));
+        Assert.IsGreaterThanOrEqualTo(previousEnd + 3, actual.StartRow);
+        previousEnd = actual.EndRow;
+      }
+      Assert.IsGreaterThanOrEqualTo(previousEnd + 5, snapshot.LayoutSignals.Anchors[1].Row);
+    });
+
+  [TestMethod]
   [DataRow(120, 60)]
   [DataRow(120, 180)]
   [DataRow(180, 180)]

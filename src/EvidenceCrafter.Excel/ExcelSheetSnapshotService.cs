@@ -784,7 +784,7 @@ public sealed class ExcelSheetSnapshotService
           if (start.Row > lastRow)
           {
             if (referenceShapeName is null) continue;
-            name = Convert.ToString(GetRequiredProperty(shape, "Name"), CultureInfo.CurrentCulture) ?? string.Empty;
+            name = ExcelShapeDispatch.Name(shape);
             if (!string.Equals(name, referenceShapeName, StringComparison.Ordinal)) continue;
           }
           bottomRight = ExcelShapeDispatch.BottomRightCell(shape);
@@ -792,13 +792,13 @@ public sealed class ExcelSheetSnapshotService
           var end = ReadShapeCellReference(bottomRight);
           var intersects = end.Row >= firstRow && start.Row <= lastRow;
           if (!intersects && referenceShapeName is null) continue;
-          name ??= Convert.ToString(GetRequiredProperty(shape, "Name"), CultureInfo.CurrentCulture) ?? string.Empty;
+          name ??= ExcelShapeDispatch.Name(shape);
           if (!intersects && !string.Equals(name, referenceShapeName, StringComparison.Ordinal)) continue;
           ManagedShapeMetadata? metadata = null;
           var isManaged = ManagedShapeMetadata.IsManagedName(name) &&
-            TryGetProperty(shape, "AlternativeText", out var text) &&
+            TryGetProperty(shape, ExcelShapeDispatch.AlternativeTextProperty(shape), out var text) &&
             ManagedShapeMetadata.TryParse(Convert.ToString(text, CultureInfo.InvariantCulture), out metadata);
-          var top = Convert.ToDouble(GetRequiredProperty(shape, "Top"), CultureInfo.InvariantCulture);
+          var top = ExcelShapeDispatch.Top(shape);
           result.Add(new SnapshotShape(
             name,
             start.Row,
@@ -809,12 +809,12 @@ public sealed class ExcelSheetSnapshotService
           {
             TopPoints = top,
             VerticalOffsetPoints = isManaged
-              ? top - ReadCellOrigin(topLeft, "Top", rowTops, start.Row) : 2,
-            WidthPoints = Convert.ToDouble(GetRequiredProperty(shape, "Width"), CultureInfo.InvariantCulture),
-            HeightPoints = Convert.ToDouble(GetRequiredProperty(shape, "Height"), CultureInfo.InvariantCulture),
+              ? top - ReadCellOrigin(topLeft, ExcelShapeDispatch.Top, rowTops, start.Row) : 2,
+            WidthPoints = ExcelShapeDispatch.Width(shape),
+            HeightPoints = ExcelShapeDispatch.Height(shape),
             HorizontalOffsetPoints = isManaged
-              ? Convert.ToDouble(GetRequiredProperty(shape, "Left"), CultureInfo.InvariantCulture) -
-                ReadCellOrigin(topLeft, "Left", columnLefts, start.Column) : 0,
+              ? ExcelShapeDispatch.Left(shape) -
+                ReadCellOrigin(topLeft, ExcelShapeDispatch.Left, columnLefts, start.Column) : 0,
             SourceDimensions = metadata?.SourceDimensions,
           });
         }
@@ -835,10 +835,10 @@ public sealed class ExcelSheetSnapshotService
       ComRelease.Release(shapes);
     }
 
-    static double ReadCellOrigin(object cell, string property, Dictionary<int, double> origins, int index)
+    static double ReadCellOrigin(object cell, Func<object, double> read, Dictionary<int, double> origins, int index)
     {
       if (origins.TryGetValue(index, out var origin)) return origin;
-      origin = Convert.ToDouble(GetRequiredProperty(cell, property), CultureInfo.InvariantCulture);
+      origin = read(cell);
       if (double.IsFinite(origin)) origins.Add(index, origin);
       return origin;
     }

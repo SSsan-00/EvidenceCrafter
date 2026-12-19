@@ -165,12 +165,13 @@ public sealed class ExcelAutomaticPlacementService
       if (snapshot.ShapeScope is { } scope && (scope.FirstRow > layout.StartRow || scope.LastRow < layout.EndRow))
         return AutomaticPlacementAnalysisResult.Failed("Snapshotの画像取得範囲外のCASEは解析できません。");
       var contents = occupancyAnalyzer.Analyze(snapshot, layout).ToList();
-      var rowHeights = snapshot.RowHeights.ToDictionary(pair => pair.Key, pair => pair.Value);
+      var sideColumns = layout.RegionFor(side);
+      var width = AvailableWidth(snapshot, sideColumns, horizontalMarginPoints);
+      Dictionary<int, double>? shiftedHeights = null;
+      int? lastMeasuredRow = null;
       var plans = new List<AutomaticPlacementStep>(images.Count);
       for (var index = 0; index < images.Count; index++)
       {
-        var sideColumns = layout.RegionFor(side);
-        var width = AvailableWidth(snapshot, sideColumns, horizontalMarginPoints);
         PairedImagePlan? pair = null;
         if (images.Count == 1 && layout.Kind == SideLayoutKind.Both)
         {
@@ -229,7 +230,7 @@ public sealed class ExcelAutomaticPlacementService
           index == 0 ? snapshot.ActiveCell.Row : layout.EndRow,
           index == 0 && preferActiveGap,
           contents,
-          rowHeights,
+          shiftedHeights ?? snapshot.RowHeights,
           ScaleOverride: images[index].ScaleOverride ?? pair?.Scale,
           PreferredStartRow: pair?.StartRow,
           // Excel's Shape.Top can round above its anchor after rows move; reserve space conservatively.
@@ -247,7 +248,27 @@ public sealed class ExcelAutomaticPlacementService
           ? images[index]
           : images[index] with { ReferenceShapeName = pair.ShapeName };
         plans.Add(new AutomaticPlacementStep(index, plannedImage, plan, width) { Pair = pair });
-        ApplyPlanToModel(plan, side, ref layout, contents, rowHeights);
+        foreach (var insertion in plan.Insertions)
+        {
+          // Live captures measure only this CASE. Tail growth leaves those rows in place.
+          // A gap or a wider snapshot can still require shifting measured rows.
+          lastMeasuredRow ??= snapshot.RowHeights.Keys.DefaultIfEmpty().Max();
+          if (insertion.AtRow <= lastMeasuredRow)
+          {
+            lastMeasuredRow = checked(lastMeasuredRow + insertion.Count);
+            shiftedHeights ??= new(snapshot.RowHeights);
+            ShiftRowHeights(shiftedHeights, insertion);
+          }
+          if (insertion.AtRow <= layout.EndRow) ShiftContents(contents, insertion);
+          layout = layout with { EndRow = checked(layout.EndRow + insertion.Count) };
+        }
+
+        if (index + 1 == images.Count) break;
+        // Later images in this batch always append on this side. After a tail placement
+        // the newest image ends below every relevant span, and the updated CASE end
+        // already reserves the full tail for opposite-side content. Gaps need all spans.
+        if (plan.Mode != PlacementMode.Gap) contents.Clear();
+        contents.Add(new ContentSpan(side, plan.StartRow, plan.EndRow, ContentKind.ManagedImage));
       }
 
       return new AutomaticPlacementAnalysisResult(
@@ -407,11 +428,11 @@ public sealed class ExcelAutomaticPlacementService
     }
     var placed = new List<AutomaticPlacedImage>();
     var executedSteps = new List<AutomaticPlacementStep>();
+    var currentCaseEnd = initialAnalysis.LayoutAnalysis!.Layout!.EndRow;
     for (var index = 0; index < images.Count; index++)
     {
       var step = initialAnalysis.Steps[index];
       var verifiedStep = step;
-      var currentCaseEnd = initialAnalysis.LayoutAnalysis!.Layout!.EndRow + appliedRows.Sum(row => row.Count);
       var pendingInsertions = step.Plan.Insertions;
       for (var expansionPass = 0; pendingInsertions.Count > 0; expansionPass++)
       {
@@ -876,40 +897,31 @@ public sealed class ExcelAutomaticPlacementService
     return Convert.ToHexString(hash.GetHashAndReset());
   }
 
-  private static void ApplyPlanToModel(
-    PlacementPlan plan,
-    EvidenceSide side,
-    ref EvidenceCaseLayout layout,
-    List<ContentSpan> contents,
-    Dictionary<int, double> rowHeights)
+  private static void ShiftContents(List<ContentSpan> contents, RowInsertion insertion)
   {
-    foreach (var insertion in plan.Insertions)
+    for (var index = 0; index < contents.Count; index++)
     {
-      for (var index = 0; index < contents.Count; index++)
+      var content = contents[index];
+      if (content.EndRow < insertion.AtRow) continue;
+      contents[index] = content with
       {
-        var content = contents[index];
-        if (content.EndRow < insertion.AtRow) continue;
-        contents[index] = content with
-        {
-          StartRow = content.StartRow >= insertion.AtRow ? checked(content.StartRow + insertion.Count) : content.StartRow,
-          EndRow = checked(content.EndRow + insertion.Count),
-        };
-      }
-
-      var shiftedHeights = rowHeights
-        .Where(pair => pair.Key >= insertion.AtRow)
-        .OrderByDescending(pair => pair.Key)
-        .ToArray();
-      foreach (var pair in shiftedHeights)
-      {
-        rowHeights.Remove(pair.Key);
-        rowHeights[checked(pair.Key + insertion.Count)] = pair.Value;
-      }
-
-      layout = layout with { EndRow = checked(layout.EndRow + insertion.Count) };
+        StartRow = content.StartRow >= insertion.AtRow ? checked(content.StartRow + insertion.Count) : content.StartRow,
+        EndRow = checked(content.EndRow + insertion.Count),
+      };
     }
+  }
 
-    contents.Add(new ContentSpan(side, plan.StartRow, plan.EndRow, ContentKind.ManagedImage));
+  private static void ShiftRowHeights(Dictionary<int, double> rowHeights, RowInsertion insertion)
+  {
+    var shifted = rowHeights
+      .Where(pair => pair.Key >= insertion.AtRow)
+      .OrderByDescending(pair => pair.Key)
+      .ToArray();
+    foreach (var pair in shifted)
+    {
+      rowHeights.Remove(pair.Key);
+      rowHeights[checked(pair.Key + insertion.Count)] = pair.Value;
+    }
   }
 
   private sealed record RequestedCaseResolution(

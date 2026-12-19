@@ -262,6 +262,77 @@ public sealed class AutomaticPlacementServiceTests
   }
 
   [TestMethod]
+  [DataRow(EvidenceSide.New, false)]
+  [DataRow(EvidenceSide.Old, true)]
+  public void AnalyzeSnapshot_SameSideBatchMatchesFullOccupancyAfterEveryInsertion(
+    EvidenceSide side, bool includeFollowingCaseHeights)
+  {
+    var signals = FixtureLoader.LoadLayout("default-final-case.json");
+    var heights = Enumerable.Range(3, includeFollowingCaseHeights ? 100 : 50)
+      .ToDictionary(row => row, row => row % 7 == 0 ? 0d : row % 3 == 0 ? 18.75 : 13.5);
+    var original = heights.ToArray();
+    var selected = side == EvidenceSide.New ? 4 : 19;
+    var opposite = side == EvidenceSide.New ? 19 : 4;
+    var snapshot = Snapshot(signals) with
+    {
+      RowHeights = heights,
+      Shapes =
+      [
+        new("opposite", 45, 51, opposite, opposite + 6, true),
+        new("crossing", 13, 18, 16, 20, false),
+        new("existing", 5, 10, selected, selected + 6, true),
+      ],
+      Cells = [new(19, selected, false, true, false, false)],
+    };
+    var images = Enumerable.Range(0, 64).Select(i =>
+      new AutomaticPlacementImage($"{i}.png", new(120 + i, 30 + i % 5 * 20))
+      { ScaleOverride = i % 3 == 0 ? 0.75 : null }).ToArray();
+    var result = new ExcelAutomaticPlacementService().AnalyzeSnapshot(
+      snapshot, side, images, preferActiveGap: true, horizontalMarginPoints: 8, requestedCaseLabel: "1-1");
+
+    Assert.IsTrue(result.Succeeded, result.Message);
+    Assert.HasCount(images.Length, result.Steps);
+    Assert.IsTrue(result.CompletesCaseAfterPlacement);
+    CollectionAssert.AreEqual(original, heights.ToArray());
+    // Independent model: retain every span and rebuild every measured row after each insertion.
+    var layout = new EvidenceCaseLayout(3, 52, new(3, 17), new(18, 32));
+    var contents = new ContentOccupancyAnalyzer().Analyze(snapshot, layout).ToList();
+    var planner = new PlacementPlanner(new ImageSizingService());
+    const double width = 14 * 20 - 2 * 8;
+    for (var i = 0; i < images.Length; i++)
+    {
+      var expected = planner.Plan(new PlacementRequest(layout, side, images[i].Dimensions, width,
+        i == 0 ? 3 : layout.EndRow, i == 0, contents, heights, ScaleOverride: images[i].ScaleOverride));
+      var actual = result.Steps[i];
+      Assert.AreEqual(new AutomaticPlacementStep(i, images[i],
+        expected with { Insertions = actual.Plan.Insertions }, width), actual, $"Image {i}");
+      CollectionAssert.AreEqual(expected.Insertions.ToArray(), actual.Plan.Insertions.ToArray());
+      foreach (var insertion in expected.Insertions)
+      {
+        Assert.AreEqual(layout.EndRow + 1, insertion.AtRow);
+        layout = layout with { EndRow = layout.EndRow + insertion.Count };
+        heights = heights.ToDictionary(pair => pair.Key < insertion.AtRow ? pair.Key : pair.Key + insertion.Count,
+          pair => pair.Value);
+      }
+      contents.Add(new(side, expected.StartRow, expected.EndRow, ContentKind.ManagedImage));
+    }
+  }
+
+  [TestMethod]
+  public void AnalyzeSnapshot_SameSideBatchRejectsInvalidHeightReachedByLaterImage()
+  {
+    var signals = FixtureLoader.LoadLayout("default-final-case.json");
+    var snapshot = Snapshot(signals) with { RowHeights = new Dictionary<int, double> { [62] = double.NaN } };
+    var image = new AutomaticPlacementImage("image.png", new(120, 60));
+    var service = new ExcelAutomaticPlacementService();
+    Assert.IsTrue(service.AnalyzeSnapshot(snapshot, EvidenceSide.New, [image]).Succeeded);
+    var failed = service.AnalyzeSnapshot(snapshot, EvidenceSide.New, [image, image]);
+    Assert.IsFalse(failed.Succeeded);
+    Assert.IsEmpty(failed.Steps);
+    StringAssert.Contains(failed.Message, "Row 62");
+  }
+
+  [TestMethod]
   public void AnalyzeSnapshot_ProtectedSheet_FailsWithoutPlan()
   {
     var snapshot = Snapshot(FixtureLoader.LoadLayout("default-final-case.json")) with

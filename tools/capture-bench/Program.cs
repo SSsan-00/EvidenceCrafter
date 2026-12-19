@@ -6,22 +6,29 @@ using EvidenceCrafter.Excel;
 
 var service = new ExcelAutomaticPlacementService();
 var readShapes = args.Contains("--read-shapes");
-AutomaticPlacementImage[] incoming = [new("capture.png", new(120, 60))];
+var sameSide = args.Contains("--same-side");
+int[] counts = sameSide ? [6, 100, 1000] : [1, 20, 100, 1000, 5000, 5001];
+int[] batches = sameSide && !readShapes ? [1, 6, 100, 500] : [1];
 foreach (var multipleCases in new[] { false, true })
 {
-  foreach (var count in new[] { 1, 20, 100, 1000, 5000, 5001 })
+  if (multipleCases && sameSide) continue;
+  foreach (var count in counts)
+  foreach (var batch in batches)
   {
+    AutomaticPlacementImage[] incoming = sameSide
+      ? Enumerable.Range(0, batch).Select(i => new AutomaticPlacementImage($"capture-{i}.png", new(120, 80))).ToArray()
+      : [new("capture.png", new(120, 60))];
     var shapes = Enumerable.Range(0, count).Reverse().Select(i =>
     {
-      var row = 5 + i / 2 * 7 + (multipleCases && i >= 2 ? 60 : 0);
-      var column = i % 2 == 0 ? 19 : 4;
-      var name = readShapes ? $"EST_IMG_{i:X32}" : $"撮影📷-{i}";
-      return new SnapshotShape(name, row, row + 3, column, column + 6, true)
+      var row = sameSide ? 5 + i * 7 : 5 + i / 2 * 7 + (multipleCases && i >= 2 ? 60 : 0);
+      var column = !sameSide && i % 2 == 0 ? 19 : 4;
+      var name = readShapes || sameSide ? $"EST_IMG_{i:X32}" : $"撮影📷-{i}";
+      return new SnapshotShape(name, row, row + (sameSide ? 4 : 3), column, column + 6, true)
       {
         TopPoints = row * 15 + 2, WidthPoints = 120, HeightPoints = 60, SourceDimensions = new(120, 60),
       };
     }).ToArray();
-    var lastRow = Math.Max(shapes[0].EndRow + 15, 100);
+    var lastRow = sameSide ? shapes[0].EndRow + 4 : Math.Max(shapes[0].EndRow + 15, 100);
     CaseAnchorSignal[] anchors = multipleCases
       ? [new(3, true, true, true, "1", "1"), new(60, true, true, true, "1", "2")]
       : [new(3, true, true, true, "1", "1")];
@@ -32,7 +39,8 @@ foreach (var multipleCases in new[] { false, true })
 
     AutomaticPlacementAnalysisResult Analyze()
     {
-      var result = service.AnalyzeSnapshot(snapshot, EvidenceSide.New, incoming);
+      var result = service.AnalyzeSnapshot(snapshot, EvidenceSide.New, incoming,
+        requestedCaseLabel: sameSide ? "1-1" : null);
       return result.Succeeded ? result : throw new InvalidOperationException(result.Message);
     }
 
@@ -54,7 +62,8 @@ foreach (var multipleCases in new[] { false, true })
       measure = Read;
     }
     var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Analyze())));
-    var repetitions = count < 1000 ? 150 : 15;
+    if (sameSide) Console.Write($"new={batch} ");
+    var repetitions = sameSide ? (batch >= 100 ? 1 : count >= 1000 ? 5 : 50) : count < 1000 ? 150 : 15;
     for (var i = 0; i < repetitions * 4; i++) _ = measure();
     var samples = new double[21];
     long bytes = 0;

@@ -18,6 +18,26 @@ internal static class ExcelShapeDispatch
   internal static object BottomRightCell(object shape) =>
     RequiredProperty(shape, "BottomRightCell", "[DISPID=615]");
 
+  internal static string Name(object shape) =>
+    Convert.ToString(RequiredProperty(shape, "Name", "[DISPID=110]"), CultureInfo.CurrentCulture) ?? string.Empty;
+
+  // Keep the optional property on the snapshot reader's TryGetProperty path.
+  internal static string AlternativeTextProperty(object shape) =>
+    Marshal.IsComObject(shape) ? "[DISPID=1891]" : "AlternativeText";
+
+  // Excel.Shape and Excel.Range share the Top and Left DISPIDs.
+  internal static double Top(object shapeOrCell) =>
+    Convert.ToDouble(RequiredProperty(shapeOrCell, "Top", "[DISPID=126]"), CultureInfo.InvariantCulture);
+
+  internal static double Left(object shapeOrCell) =>
+    Convert.ToDouble(RequiredProperty(shapeOrCell, "Left", "[DISPID=127]"), CultureInfo.InvariantCulture);
+
+  internal static double Width(object shape) =>
+    Convert.ToDouble(RequiredProperty(shape, "Width", "[DISPID=122]"), CultureInfo.InvariantCulture);
+
+  internal static double Height(object shape) =>
+    Convert.ToDouble(RequiredProperty(shape, "Height", "[DISPID=123]"), CultureInfo.InvariantCulture);
+
   internal static int Row(object cell) =>
     Convert.ToInt32(RequiredProperty(cell, "Row", "[DISPID=257]"), CultureInfo.InvariantCulture);
 
