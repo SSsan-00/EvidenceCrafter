@@ -324,10 +324,8 @@ public sealed class ExcelSheetSnapshotService
           resolvedName,
           $"シート {resolvedName} に結合セルがあるか、結合状態を確認できません。Evidenceシートでは結合セルを使用できません。");
       }
-      // Ordinary sheets keep the two bulk reads. A large UsedRange (often
-      // caused by formatting) needs only A/B, the Side header, and one Case.
       captureStage = "reading worksheet values and formulas";
-      var useBulkRead = (long)rowCount * columnCount <= MaximumReadCells;
+      var useBulkRead = UseBulkRead(firstColumn, rowCount, columnCount, navigationOnly);
       var values = useBulkRead ? InvokeProperty(usedRange, "Value2") : null;
       // Navigation (including maintenance structure) needs the full Value2 read for
       // headers, but only the A/B formulas for numbering. Keep one live read of each.
@@ -471,12 +469,7 @@ public sealed class ExcelSheetSnapshotService
         {
           return ReadHeaderColumns(values, row, firstRow, firstColumn, rowCount, columnCount, lastColumn);
         }
-        var startColumn = Math.Max(firstColumn, NewFirstColumn);
-        return row < firstRow || row > lastRow || startColumn > lastColumn
-          ? []
-          : ReadRangeBlock(worksheet, row, row, startColumn, lastColumn, readFormulas: false,
-            (headerValues, _) => ReadHeaderColumns(headerValues, row, row, startColumn, 1,
-              lastColumn - startColumn + 1, lastColumn));
+        return ReadScopedHeader(worksheet, row, firstRow, lastRow, firstColumn, lastColumn);
       }
     }
     catch (Exception exception) when (IsAutomationFailure(exception))
@@ -502,6 +495,17 @@ public sealed class ExcelSheetSnapshotService
     firstRow > 0 && firstColumn > 0 && rowCount > 0 && columnCount > 0 &&
     (long)firstRow + rowCount - 1 <= ExcelWorksheetLimits.MaximumRow &&
     (long)firstColumn + columnCount - 1 <= ExcelWorksheetLimits.MaximumColumn;
+
+  internal static bool UseBulkRead(int firstColumn, int rowCount, int columnCount, bool navigationOnly)
+  {
+    if ((long)rowCount * columnCount > MaximumReadCells) return false;
+    // Placement needs A/B, the header and just one CASE. Reuse the scoped reader
+    // when formatting extends far beyond a typical CASE. Keep previously accepted
+    // tall, narrow sheets on the bulk path so the scoped row limit cannot reject them.
+    var evidenceColumns = columnCount - (NewFirstColumn - firstColumn);
+    return navigationOnly || firstColumn > 2 || rowCount is < 128 or > MaximumScopedRows ||
+      rowCount * evidenceColumns < 16_384;
+  }
 
   internal static bool IsSafeCaseRead(int firstRow, int lastRow, int firstColumn, int lastColumn)
   {
@@ -542,7 +546,7 @@ public sealed class ExcelSheetSnapshotService
     finally { ComRelease.Release(range); }
   }
 
-  private static IReadOnlyList<CaseAnchorSignal> ReadScopedAnchors(
+  internal static IReadOnlyList<CaseAnchorSignal> ReadScopedAnchors(
     object worksheet, int firstRow, int lastRow, int firstColumn, int lastColumn)
   {
     var endColumn = Math.Min(2, lastColumn);
@@ -555,6 +559,17 @@ public sealed class ExcelSheetSnapshotService
         (values, formulas) => ReadAnchors(values, formulas, start, firstColumn, end - start + 1, columns)));
     }
     return anchors;
+  }
+
+  internal static IReadOnlyList<int> ReadScopedHeader(
+    object worksheet, int row, int firstRow, int lastRow, int firstColumn, int lastColumn)
+  {
+    var startColumn = Math.Max(firstColumn, NewFirstColumn);
+    return row < firstRow || row > lastRow || startColumn > lastColumn
+      ? []
+      : ReadRangeBlock(worksheet, row, row, startColumn, lastColumn, readFormulas: false,
+        (headerValues, _) => ReadHeaderColumns(headerValues, row, row, startColumn, 1,
+          lastColumn - startColumn + 1, lastColumn));
   }
 
   internal static IReadOnlyList<SnapshotCell> ReadScopedOccupancy(

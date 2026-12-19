@@ -40,6 +40,76 @@ public sealed class ExcelSheetSnapshotServiceTests
   }
 
   [TestMethod]
+  public void Placement_ReadsNumberingHeaderAndOnlyTheTargetCaseOnFormattedSheets()
+  {
+    Assert.IsFalse(ExcelSheetSnapshotService.UseBulkRead(1, 1602, 32, navigationOnly: false));
+    var sheet = new FormattedSheet();
+    var anchors = ExcelSheetSnapshotService.ReadScopedAnchors(sheet, 1, 1602, 1, 32);
+    CollectionAssert.AreEqual(new[] { 3, 13 }, anchors.Select(anchor => anchor.Row).ToArray());
+    Assert.IsTrue(anchors[1].HasValueInColumnA); // Formula displaying an empty string.
+    var header = ExcelSheetSnapshotService.ReadScopedHeader(sheet, anchors[0].Row - 1, 1, 1602, 1, 32);
+    CollectionAssert.AreEqual(new[] { 3, 18 }, header.ToArray());
+    var cells = ExcelSheetSnapshotService.ReadScopedOccupancy(sheet, [(4, 5)], [(12, 32)],
+      anchors[0].Row, anchors[1].Row - 1, 3, 32);
+    CollectionAssert.AreEqual(new[]
+    {
+      new SnapshotCell(4, 5, false, true, false, false),
+      new SnapshotCell(12, 32, true, false, true, false),
+    }, cells.ToArray());
+    Assert.AreEqual(7_038, sheet.TransferredCells); // Two full matrices would transfer 102,528.
+  }
+
+  [TestMethod]
+  public void BulkRead_PreservesNavigationSmallSheetsAndPreviouslyAcceptedTallCases()
+  {
+    Assert.IsTrue(ExcelSheetSnapshotService.UseBulkRead(1, 1602, 32, navigationOnly: true));
+    Assert.IsTrue(ExcelSheetSnapshotService.UseBulkRead(1, 40, 32, navigationOnly: false));
+    Assert.IsTrue(ExcelSheetSnapshotService.UseBulkRead(1, 60_000, 4, navigationOnly: false));
+    Assert.IsFalse(ExcelSheetSnapshotService.UseBulkRead(1, 60_000, 5, navigationOnly: false));
+  }
+
+  private sealed class FormattedSheet
+  {
+    public int TransferredCells { get; private set; }
+
+    [System.Runtime.CompilerServices.IndexerName("Range")]
+    public Block this[string address]
+    {
+      get
+      {
+        var numbers = new object[1602, 2];
+        numbers[2, 0] = numbers[2, 1] = 1;
+        numbers[12, 1] = 2;
+        var formulas = new object[1602, 2];
+        formulas[12, 0] = "=\"\"";
+        var header = new object[1, 30];
+        header[0, 0] = "NEW";
+        header[0, 15] = "OLD";
+        var evidence = new object[10, 30];
+        evidence[9, 29] = "=\"\"";
+        return address switch
+        {
+          "A1:B1602" => new(this, numbers, formulas),
+          "C2:AF2" => new(this, header, header),
+          "C3:AF12" => new(this, new object[10, 30], evidence),
+          _ => throw new InvalidOperationException(address),
+        };
+      }
+    }
+
+    public sealed class Block(FormattedSheet sheet, object[,] values, object[,] formulas)
+    {
+      public object[,] Value2 => Transfer(values);
+      public object[,] Formula => Transfer(formulas);
+      private object[,] Transfer(object[,] cells)
+      {
+        sheet.TransferredCells += cells.Length;
+        return cells;
+      }
+    }
+  }
+
+  [TestMethod]
   public void ScopedOccupancy_KeepsEveryContentKindAcrossRangeBatches()
   {
     var worksheet = new WorksheetRows();
