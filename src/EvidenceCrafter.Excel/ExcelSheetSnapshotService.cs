@@ -731,13 +731,13 @@ public sealed class ExcelSheetSnapshotService
         object? bottomRight = null;
         try
         {
-          shape = InvokeMethod(shapes, "Item", index);
+          shape = ExcelShapeDispatch.Item(shapes, index);
           if (shape is null)
           {
             continue;
           }
 
-          topLeft = GetRequiredProperty(shape, "TopLeftCell");
+          topLeft = ExcelShapeDispatch.TopLeftCell(shape);
           topReads++;
           var start = ReadShapeCellReference(topLeft);
           string? name = null;
@@ -747,7 +747,7 @@ public sealed class ExcelSheetSnapshotService
             name = Convert.ToString(GetRequiredProperty(shape, "Name"), CultureInfo.CurrentCulture) ?? string.Empty;
             if (!string.Equals(name, referenceShapeName, StringComparison.Ordinal)) continue;
           }
-          bottomRight = GetRequiredProperty(shape, "BottomRightCell");
+          bottomRight = ExcelShapeDispatch.BottomRightCell(shape);
           bottomReads++;
           var end = ReadShapeCellReference(bottomRight);
           var intersects = end.Row >= firstRow && start.Row <= lastRow;
@@ -1050,7 +1050,7 @@ public sealed class ExcelSheetSnapshotService
     try
     {
       // Absolute R1C1 returns both coordinates in one COM call, independent of Excel's display style.
-      if (InvokeProperty(cell, "Address", true, true, -4150, false) is string address &&
+      if (ExcelShapeDispatch.AbsoluteR1C1Address(cell) is string address &&
         address.StartsWith('R') && address.IndexOf('C') is var columnMarker && columnMarker > 1 &&
         int.TryParse(address.AsSpan(1, columnMarker - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var row) &&
         int.TryParse(address.AsSpan(columnMarker + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var column) &&
