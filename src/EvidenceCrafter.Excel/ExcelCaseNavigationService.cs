@@ -196,13 +196,11 @@ public sealed class ExcelCaseNavigationService
       shape.StartColumn <= region.LastColumn && shape.EndColumn >= region.FirstColumn + 1);
   }
 
-  private Block[] AvailableBlocks(SheetSnapshot snapshot, EvidenceSide side, bool sameCaseThenNext)
+  internal Block[] AvailableBlocks(SheetSnapshot snapshot, EvidenceSide side, bool sameCaseThenNext)
   {
     var result = new List<Block>();
-    foreach (var anchor in ExcelAutomaticPlacementService.ConfirmedAnchors(snapshot.LayoutSignals))
+    foreach (var (anchor, layout) in layoutAnalyzer.EnumerateCases(snapshot.LayoutSignals))
     {
-      var layout = layoutAnalyzer.Analyze(snapshot.LayoutSignals with { ActiveRow = anchor.Row }).Layout;
-      if (layout is null) continue;
       if (sameCaseThenNext || layout.Kind == SideLayoutKind.NewOnly)
       {
         result.Add(new Block(anchor, EvidenceSide.New, layout));
@@ -214,7 +212,7 @@ public sealed class ExcelCaseNavigationService
     return result.ToArray();
   }
 
-  private sealed record Block(CaseAnchorSignal Anchor, EvidenceSide Side, EvidenceCaseLayout Layout);
+  internal sealed record Block(CaseAnchorSignal Anchor, EvidenceSide Side, EvidenceCaseLayout Layout);
 
   public static int? ResolveTargetRow(
     SheetLayoutSignals signals,
