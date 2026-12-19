@@ -21,6 +21,38 @@ public sealed class CaseLayoutAnalyzerTests
   private readonly CaseLayoutAnalyzer analyzer = new();
 
   [TestMethod]
+  public void EnumerateCases_MatchesIndividualAnalysisForSplitNumbersAndUnsafeSheets()
+  {
+    var source = FixtureLoader.LoadLayout("default-final-case.json") with
+    {
+      ActiveRow = 1,
+      Anchors =
+      [
+        new(53, false, true, false, null, "３"),
+        new(3, true, false, false, "１", null),
+        new(4, false, true, false, null, "１"),
+        new(20, false, true, false, null, "2"),
+      ],
+    };
+    foreach (var signals in new[]
+    {
+      source,
+      source with { OldHeaderColumns = [], LogicalEvidenceLastRow = 90 },
+      source with { Anchors = [.. source.Anchors, new(80, false, true, false, null, "3")] },
+      source with { Anchors = [.. source.Anchors, new(53, false, true, false, null, "4")] },
+      source with { NewHeaderColumns = [] },
+      source with { LogicalEvidenceLastRow = 52 },
+      source with { HorizontalBoundaries = [new(103, 3, 2)] },
+    })
+    {
+      var expected = CaseAnchorNormalizer.ConfirmedAnchors(signals)
+        .Select(anchor => (Anchor: anchor, Layout: analyzer.Analyze(signals with { ActiveRow = anchor.Row }).Layout))
+        .Where(item => item.Layout is not null).ToArray();
+      CollectionAssert.AreEqual(expected, analyzer.EnumerateCases(signals).ToArray());
+    }
+  }
+
+  [TestMethod]
   public void Analyze_DefaultFinalCase_UsesMatchingBorderSignals()
   {
     var signals = FixtureLoader.LoadLayout("default-final-case.json");

@@ -729,6 +729,50 @@ public sealed class AutomaticPlacementServiceTests
   }
 
   [TestMethod]
+  public void ManyCases_NavigationAndPreviewDoNotRescanAllAnchorsForEachCase()
+  {
+    const int count = 500;
+    var anchors = new CountingAnchors(Enumerable.Range(1, count).Select(i =>
+      new CaseAnchorSignal(3 + (i - 1) * 10, i == 1, true, false, i == 1 ? "１" : null, i.ToString())).ToArray());
+    var signals = new SheetLayoutSignals(1, 5002, 5002, 3, 32, anchors, [], [], [18]) { NewHeaderColumns = [3] };
+    var snapshot = Snapshot(signals) with
+    {
+      ActiveCell = new CellReference(1, 1),
+      Shapes = [new SnapshotShape("crossing", 4, 4992, 4, 25, false)],
+    };
+
+    var blocks = new ExcelCaseNavigationService().AvailableBlocks(snapshot, EvidenceSide.Old, sameCaseThenNext: true);
+    var navigationPasses = anchors.Passes;
+    Assert.HasCount(2 * count, blocks);
+    Assert.AreEqual(EvidenceSide.New, blocks[^2].Side);
+    Assert.AreEqual(EvidenceSide.Old, blocks[^1].Side);
+    Assert.AreEqual(4993, blocks[^1].Layout.StartRow);
+    Assert.IsFalse(blocks[^1].Layout.CanDeleteTrailingRows);
+
+    var preview = new ExcelAutomaticPlacementService().AnalyzeSnapshot(snapshot, EvidenceSide.New,
+      [new AutomaticPlacementImage("image.png", new ImageDimensions(120, 60))], sameCaseThenNext: true);
+    var previewPasses = anchors.Passes - navigationPasses;
+    Assert.IsTrue(preview.Succeeded, preview.Message);
+    Assert.AreEqual("1-500", preview.CaseLabel);
+    Assert.AreEqual(new CellReference(4995, 4), preview.Steps[0].Plan.FocusCell);
+    Console.WriteLine($"Anchor passes: navigation={navigationPasses}, preview={previewPasses}");
+    Assert.IsTrue(navigationPasses <= 3 && previewPasses <= 8);
+  }
+
+  private sealed class CountingAnchors(CaseAnchorSignal[] items) : IReadOnlyList<CaseAnchorSignal>
+  {
+    public int Passes { get; private set; }
+    public int Count => items.Length;
+    public CaseAnchorSignal this[int index] => items[index];
+    public IEnumerator<CaseAnchorSignal> GetEnumerator()
+    {
+      Passes++;
+      return ((IEnumerable<CaseAnchorSignal>)items).GetEnumerator();
+    }
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+  }
+
+  [TestMethod]
   public void CaseNavigation_ResolvesConfirmedPreviousAndNextAnchors()
   {
     var source = FixtureLoader.LoadLayout("default-final-case.json");

@@ -540,14 +540,8 @@ public sealed class ExcelAutomaticPlacementService
         return new RequestedCaseResolution(true, activeAnchor.Row, null, string.Empty);
       }
 
-      foreach (var anchor in anchors)
+      foreach (var (anchor, layout) in layoutAnalyzer.EnumerateCases(snapshot.LayoutSignals))
       {
-        var layout = layoutAnalyzer.Analyze(snapshot.LayoutSignals with { ActiveRow = anchor.Row }).Layout;
-        if (layout is null)
-        {
-          continue;
-        }
-
         var availableSides = sameCaseThenNext && layout.Kind == SideLayoutKind.Both
           ? new[] { side, side is EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New }
           : [layout.SupportsSide(side) ? side : EvidenceSide.New];

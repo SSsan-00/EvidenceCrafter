@@ -147,6 +147,23 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
         CollectionAssert.AreEqual(expectedShapes, read.ToArray());
       });
       VerifyShapeCoordinatesAfterChanges(worksheet, shapes, shapeReader);
+
+      var numbers = new object[10_000, 2];
+      numbers[0, 0] = 1;
+      for (var index = 0; index < 1000; index++) numbers[index * 10, 1] = index + 1;
+      SetRangeProperty(worksheet, "A3:B10002", "Value2", numbers);
+      var navigator = new ExcelCaseNavigationService();
+      CheckPlacementRead("navigate/1000-cases", () =>
+      {
+        var next = navigator.Navigate(identity, sheetName, CaseNavigationDirection.Next,
+          "1-999", EvidenceSide.Old, sameCaseThenNext: false);
+        Assert.IsTrue(next.Succeeded, next.Message);
+        Assert.AreEqual("1-1000", next.CaseLabel);
+        Assert.AreEqual(new CellReference(9994, 19), next.Target);
+      });
+      SetCellValue(worksheet, 9993, 2, 999);
+      var duplicate = navigator.Navigate(identity, sheetName, CaseNavigationDirection.Next, "1-1");
+      Assert.IsFalse(duplicate.Succeeded, "A late duplicate must invalidate even the first destination on the next read.");
     }
     finally { Release(selection); Release(shapes); Release(area); }
   }

@@ -7,6 +7,32 @@ public sealed class CaseLayoutAnalyzer
 {
   public LayoutAnalysisResult Analyze(SheetLayoutSignals signals)
   {
+    var failure = ValidateSheet(signals, checkActiveRow: true, out var anchors);
+    if (failure is not null) return failure;
+
+    var index = Array.FindLastIndex(anchors, anchor => anchor.Row <= signals.ActiveRow);
+    return index < 0
+      ? LayoutAnalysisResult.Unsafe("No Case anchor with numeric X-X numbering exists at or above the active row.")
+      : AnalyzeCase(signals, anchors, index);
+  }
+
+  /// <summary>Visits the safe Cases in row order, validating the entire numbering once per snapshot.</summary>
+  public IEnumerable<(CaseAnchorSignal Anchor, EvidenceCaseLayout Layout)> EnumerateCases(SheetLayoutSignals signals)
+  {
+    // Each confirmed anchor replaces the selection, which may be outside the Evidence region.
+    if (ValidateSheet(signals, checkActiveRow: false, out var anchors) is not null) yield break;
+    for (var index = 0; index < anchors.Length; index++)
+    {
+      var anchor = anchors[index];
+      var result = AnalyzeCase(signals with { ActiveRow = anchor.Row }, anchors, index);
+      if (result.Layout is { } layout) yield return (anchor, layout);
+    }
+  }
+
+  private static LayoutAnalysisResult? ValidateSheet(
+    SheetLayoutSignals signals, bool checkActiveRow, out CaseAnchorSignal[] anchors)
+  {
+    anchors = [];
     ArgumentNullException.ThrowIfNull(signals);
     ArgumentNullException.ThrowIfNull(signals.Anchors);
     ArgumentNullException.ThrowIfNull(signals.VerticalBoundaries);
@@ -14,7 +40,7 @@ public sealed class CaseLayoutAnalyzer
     ArgumentNullException.ThrowIfNull(signals.OldHeaderColumns);
     ArgumentNullException.ThrowIfNull(signals.NewHeaderColumns);
 
-    if (signals.ActiveRow is < 1 or > ExcelWorksheetLimits.MaximumRow ||
+    if ((checkActiveRow && signals.ActiveRow is < 1 or > ExcelWorksheetLimits.MaximumRow) ||
       signals.RawUsedLastRow is < 1 or > ExcelWorksheetLimits.MaximumRow ||
       signals.LogicalEvidenceLastRow is < 1 or > ExcelWorksheetLimits.MaximumRow ||
       signals.LogicalEvidenceLastRow > signals.RawUsedLastRow ||
@@ -39,7 +65,7 @@ public sealed class CaseLayoutAnalyzer
       return LayoutAnalysisResult.Unsafe("Layout signals contain invalid or out-of-range worksheet coordinates.");
     }
 
-    var anchors = CaseAnchorNormalizer.ConfirmedAnchors(signals);
+    anchors = CaseAnchorNormalizer.ConfirmedAnchors(signals);
     var firstByLabel = new Dictionary<string, int>();
     string? duplicateLabel = null;
     var duplicateFirstIndex = int.MaxValue;
@@ -64,13 +90,13 @@ public sealed class CaseLayoutAnalyzer
       return LayoutAnalysisResult.Unsafe("Multiple Case numbers occupy the same anchor row.");
     }
 
-    var current = anchors.LastOrDefault(anchor => anchor.Row <= signals.ActiveRow);
-    if (current is null)
-    {
-      return LayoutAnalysisResult.Unsafe("No Case anchor with numeric X-X numbering exists at or above the active row.");
-    }
+    return null;
+  }
 
-    var next = anchors.FirstOrDefault(anchor => anchor.Row > current.Row);
+  private static LayoutAnalysisResult AnalyzeCase(SheetLayoutSignals signals, CaseAnchorSignal[] anchors, int index)
+  {
+    var current = anchors[index];
+    var next = index + 1 < anchors.Length ? anchors[index + 1] : null;
     var endRow = next is null ? signals.LogicalEvidenceLastRow : next.Row - 1;
     if (signals.ActiveRow > endRow)
     {
