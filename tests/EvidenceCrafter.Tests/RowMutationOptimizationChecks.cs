@@ -213,6 +213,8 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
           {
             Assert.IsTrue(result.Succeeded && result.Changed, result.Message);
             Assert.IsNotNull(backup);
+            Assert.AreEqual(CaptureLegacyFingerprint(target, backup.StartRow - 1, backup.Count + 2, true),
+              backup.PostDeleteFingerprint, "Undo must guard both neighboring rows and the worksheet extent.");
             var postDelete = CaptureLegacyFingerprint(target, 3, 18, false);
             var workbooks = GetRequiredProperty(application, "Workbooks");
             var native = InvokeMethod(workbooks, "Open", backup.BackupPath, 0, true)!;
@@ -223,7 +225,10 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
               finally { Release(nativeSheets); }
             }
             finally { _ = InvokeMethod(native, "Close", false); Release(native); ReleaseOnce(workbooks); }
-            Assert.IsTrue(service.RestoreDeletedRows(identity, backup).Succeeded);
+            var undo = service.RestoreDeletedRows(identity, backup);
+            Assert.IsTrue(undo.Succeeded && undo.Changed, undo.Message);
+            Assert.AreEqual(CaptureLegacyFingerprint(target, backup.StartRow, backup.Count, false),
+              backup.RestoredFingerprint, "Redo must guard the restored band without the worksheet extent.");
             Assert.AreEqual("=FaultTarget!$C$16", backup.PreDeletionNames!["TailMarker"]);
             CollectionAssert.AreEquivalent(backup.PreDeletionNames.ToArray(), ReadNativeNames(workbook).ToArray());
             var restoredRow = GetRequiredProperty(target, "Rows", 9);
