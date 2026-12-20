@@ -5,6 +5,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using EvidenceCrafter.Core.Models;
+using static EvidenceCrafter.Excel.ExcelDispatch;
 
 namespace EvidenceCrafter.Excel;
 
@@ -343,10 +344,6 @@ public sealed class ExcelSessionCatalog : IExcelSessionCatalog
     return new IntPtr(Convert.ToInt64(value, CultureInfo.InvariantCulture));
   }
 
-  private static object GetRequiredProperty(object target, string propertyName) =>
-    InvokeProperty(target, propertyName) ??
-    throw new InvalidOperationException($"COM property returned null: {propertyName}");
-
   private static bool TryGetProperty(object target, string propertyName, out object? value)
   {
     try
@@ -360,15 +357,6 @@ public sealed class ExcelSessionCatalog : IExcelSessionCatalog
       return false;
     }
   }
-
-  private static object? InvokeProperty(object target, string propertyName, params object[]? arguments) =>
-    target.GetType().InvokeMember(
-      propertyName,
-      BindingFlags.GetProperty,
-      binder: null,
-      target,
-      arguments,
-      CultureInfo.CurrentCulture);
 
   private static bool IsAutomationFailure(Exception exception) =>
     exception is COMException or TargetInvocationException or MissingMemberException or InvalidOperationException or

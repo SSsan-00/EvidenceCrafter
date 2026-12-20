@@ -1,0 +1,41 @@
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace EvidenceCrafter.Excel;
+
+internal static class ExcelDispatch
+{
+  internal static object GetRequiredProperty(object target, string propertyName, params object[] arguments) =>
+    InvokeProperty(target, propertyName, arguments) ??
+    throw new InvalidOperationException($"COM property returned null: {propertyName}");
+
+  internal static bool TryGetProperty(object target, string propertyName, out object? value)
+  {
+    try
+    {
+      value = InvokeProperty(target, propertyName);
+      return true;
+    }
+    catch (Exception exception) when (IsAutomationFailure(exception))
+    {
+      value = null;
+      return false;
+    }
+  }
+
+  internal static object? InvokeProperty(object target, string propertyName, params object[]? arguments) =>
+    target.GetType().InvokeMember(propertyName, BindingFlags.GetProperty, binder: null, target, arguments,
+      CultureInfo.CurrentCulture);
+
+  internal static object? InvokeMethod(object target, string methodName, params object[] arguments) =>
+    target.GetType().InvokeMember(methodName, BindingFlags.InvokeMethod, binder: null, target, arguments,
+      CultureInfo.CurrentCulture);
+
+  internal static void SetProperty(object target, string propertyName, object value) =>
+    _ = target.GetType().InvokeMember(propertyName, BindingFlags.SetProperty, binder: null, target, [value],
+      CultureInfo.CurrentCulture);
+
+  internal static bool IsAutomationFailure(Exception exception) =>
+    exception is COMException or TargetInvocationException or MissingMemberException or InvalidOperationException;
+}

@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using EvidenceCrafter.Core.Models;
 using EvidenceCrafter.Core.Services;
+using static EvidenceCrafter.Excel.ExcelDispatch;
 
 namespace EvidenceCrafter.Excel;
 
@@ -2277,51 +2278,6 @@ public sealed class ExcelRowMutationService
     }
   }
 
-  private static object GetRequiredProperty(object target, string propertyName, params object[] arguments) =>
-    InvokeProperty(target, propertyName, arguments) ??
-    throw new InvalidOperationException($"COM property returned null: {propertyName}");
-
-  private static bool TryGetProperty(object target, string propertyName, out object? value)
-  {
-    try
-    {
-      value = InvokeProperty(target, propertyName);
-      return true;
-    }
-    catch (Exception exception) when (IsAutomationFailure(exception))
-    {
-      value = null;
-      return false;
-    }
-  }
-
-  private static object? InvokeProperty(object target, string propertyName, params object[] arguments) =>
-    target.GetType().InvokeMember(
-      propertyName,
-      BindingFlags.GetProperty,
-      binder: null,
-      target,
-      arguments,
-      CultureInfo.CurrentCulture);
-
-  private static object? InvokeMethod(object target, string methodName, params object[] arguments) =>
-    target.GetType().InvokeMember(
-      methodName,
-      BindingFlags.InvokeMethod,
-      binder: null,
-      target,
-      arguments,
-      CultureInfo.CurrentCulture);
-
-  private static void SetProperty(object target, string propertyName, object value) =>
-    _ = target.GetType().InvokeMember(
-      propertyName,
-      BindingFlags.SetProperty,
-      binder: null,
-      target,
-      [value],
-      CultureInfo.CurrentCulture);
-
   private static void ValidateInsertion(RowInsertion insertion)
   {
     ValidateInsertion(insertion.AtRow, insertion.Count);
@@ -2381,9 +2337,6 @@ public sealed class ExcelRowMutationService
       }
     }
   }
-
-  private static bool IsAutomationFailure(Exception exception) =>
-    exception is COMException or TargetInvocationException or MissingMemberException or InvalidOperationException;
 
   private static int GetAutomationHResult(Exception exception) =>
     exception is TargetInvocationException { InnerException: not null } invocationException
