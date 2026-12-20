@@ -150,6 +150,46 @@ public sealed class RowShapeSafetyTests
     Assert.AreEqual(200, large.Shapes.ItemReads);
   }
 
+  [TestMethod]
+  public void ShapeCoverage_EqualsRowWiseOracleForEveryTripleOfClippedBands()
+  {
+    var bands = (from start in Enumerable.Range(1, 7)
+                 from end in Enumerable.Range(start, 8 - start)
+                 select (Start: start, End: end)).ToArray();
+    foreach (var a in bands)
+    foreach (var b in bands)
+    foreach (var c in bands)
+    {
+      (int Start, int End)[] original = [a, b, c];
+      var clipped = original.Select(x => (Start: Math.Max(2, x.Start), End: Math.Min(6, x.End)))
+        .Where(x => x.Start <= x.End).ToList();
+      var expected = Enumerable.Range(2, 5)
+        .Where(row => original.Any(band => band.Start <= row && row <= band.End)).ToHashSet();
+      var rows = new HashSet<int> { 13 };
+      ExcelRowMutationService.AddLongShapeBands(clipped, rows);
+      Assert.IsTrue(rows.SetEquals(expected.Append(13)), $"{a}/{b}/{c}");
+    }
+  }
+
+  [TestMethod]
+  public void ShapeCoverage_ProtectsGapsBoundariesAndLateFailuresWithManyOverlappingShapes()
+  {
+    var drawings = Enumerable.Range(0, 240).Select(i => new Shape(3 + i % 3, 49, 4)).ToArray();
+    // An identical overlap must not suppress a later live read or its failure.
+    var late = new Shape(55, 56, 4);
+    var sheet = new Sheet([.. drawings, late]);
+    HashSet<int> Read() => ExcelRowMutationService.ReadRowsWithShapesCore(
+      sheet, 3, 60, null, null, allowEnumeration: true);
+    var expected = Enumerable.Range(3, 47).Concat([55, 56]).ToHashSet();
+    Assert.IsTrue(expected.SetEquals(Read()));
+    late.Start = 53;
+    Assert.IsTrue(expected.Union([53, 54]).ToHashSet().SetEquals(Read()));
+    late.Failure = "Bottom.Row";
+    Assert.IsTrue(Enumerable.Range(3, 58).ToHashSet().SetEquals(Read()));
+    Assert.AreEqual(3, late.BottomReads);
+  }
+
+
   private static Sheet LargeSheet(Shape last) =>
     new([new Shape(1, 4, 4), new Shape(5, 5, 19), .. Enumerable.Range(1, 197).Select(i => new Shape(12 + i, 13 + i, 4)), last]);
 

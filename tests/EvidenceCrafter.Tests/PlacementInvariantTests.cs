@@ -85,6 +85,34 @@ public sealed class PlacementInvariantTests
       plan.Insertions.Select(insertion => (insertion.AtRow, insertion.Count)).ToArray());
   }
 
+  [TestMethod]
+  public void PlacementDoesNotInsertThroughAnExistingOppositeSidePicture()
+  {
+    foreach (var kind in new[] { ContentKind.ManagedImage, ContentKind.Shape })
+    foreach (var blockedRow in Enumerable.Range(11, 3))
+    foreach (var pictureStart in Enumerable.Range(8, 3))
+    foreach (var pictureEnd in Enumerable.Range(blockedRow, 4))
+    {
+      ContentSpan[] contents =
+      [
+        new(EvidenceSide.New, blockedRow, blockedRow, ContentKind.Cell),
+        new(EvidenceSide.Old, pictureStart, pictureEnd, kind),
+      ];
+      var request = Request(contents);
+      foreach (var variant in new[]
+      {
+        request with { PreferActiveGap = true },
+        request with { PreferredStartRow = 10 },
+      })
+      {
+        var plan = planner.Plan(variant);
+        Assert.AreEqual(PlacementMode.Tail, plan.Mode, $"{kind}/{blockedRow}/{pictureStart}/{pictureEnd}");
+        Assert.IsTrue(plan.Insertions.All(i => i.AtRow <= pictureStart || i.AtRow > pictureEnd));
+      }
+    }
+  }
+
+
   private static PlacementRequest Request(ContentSpan[] contents) =>
     new(Layout, EvidenceSide.New, new(100, 48), 150, 10, false, contents, new Dictionary<int, double>());
 }

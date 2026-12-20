@@ -43,11 +43,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       throw new ArgumentOutOfRangeException(nameof(request), "The default row height must be finite and positive.");
     }
 
-    ValidateLayoutAndContents(request);
-    var fittedImage = request.ScaleOverride is { } scale
-      ? imageSizingService.AtScale(request.Image, request.AvailableWidthPoints, scale)
-      : imageSizingService.FitToWidth(request.Image, request.AvailableWidthPoints);
-    // ValidateLayoutAndContents already requires every span to be inside the Case.
+    var sideColumns = ValidateLayout(request);
     var caseContents = request.Contents;
     var candidateRow = request.PreferredStartRow ?? request.ActiveRow;
     var candidateOccupied = false;
@@ -57,6 +53,11 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
     var lastExistingContentRow = (long)request.Layout.StartRow - 1;
     foreach (var content in caseContents)
     {
+      if (content.StartRow < request.Layout.StartRow || content.EndRow > request.Layout.EndRow ||
+        content.EndRow < content.StartRow)
+      {
+        throw new ArgumentException("Content spans must be fully contained by the selected Case.", nameof(request));
+      }
       lastExistingContentRow = Math.Max(lastExistingContentRow, content.EndRow);
       if (content.Side is not null && content.Side != request.Side) continue;
       lastRelevantEnd = Math.Max(lastRelevantEnd, content.EndRow);
@@ -65,6 +66,9 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       lastRelevantImageEnd = Math.Max(lastRelevantImageEnd, content.EndRow);
       if (content.EndRow < candidateRow) previousImageEnd = Math.Max(previousImageEnd, content.EndRow);
     }
+    var fittedImage = request.ScaleOverride is { } scale
+      ? imageSizingService.AtScale(request.Image, request.AvailableWidthPoints, scale)
+      : imageSizingService.FitToWidth(request.Image, request.AvailableWidthPoints);
     var candidateHasGap = previousImageEnd == int.MinValue || candidateRow > previousImageEnd + request.ImageGapRows;
 
     var firstPlacementRow = checked(request.Layout.StartRow + PlacementRowInset);
@@ -150,7 +154,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       {
         // Inserting through an existing picture leaves that picture covering the
         // inserted rows, so those rows cannot safely be removed by Undo.
-        if (request.PreferredStartRow is not null && caseContents.Any(content =>
+        if (caseContents.Any(content =>
           IsImageLike(content) && content.StartRow < insertion.AtRow && content.EndRow >= insertion.AtRow))
           return Plan(request with { PreferredStartRow = null, PreferActiveGap = false });
         insertions.Add(insertion);
@@ -183,7 +187,6 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
         "Preserve the minimum Case tail after the new image."));
     }
 
-    var sideColumns = request.Layout.RegionFor(request.Side);
 
     return new PlacementPlan(
       mode,
@@ -263,7 +266,7 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
     return row - startRow;
   }
 
-  private static void ValidateLayoutAndContents(PlacementRequest request)
+  private static ColumnRange ValidateLayout(PlacementRequest request)
   {
     if (request.Layout.StartRow < 1 ||
       request.Layout.EndRow < request.Layout.StartRow ||
@@ -279,14 +282,6 @@ public sealed class PlacementPlanner(ImageSizingService imageSizingService)
       throw new ArgumentException("The Case layout contains invalid worksheet coordinates.", nameof(request));
     }
 
-    _ = request.Layout.RegionFor(request.Side);
-
-    if (request.Contents.Any(content =>
-      content.StartRow < request.Layout.StartRow ||
-      content.EndRow > request.Layout.EndRow ||
-      content.EndRow < content.StartRow))
-    {
-      throw new ArgumentException("Content spans must be fully contained by the selected Case.", nameof(request));
-    }
+    return request.Layout.RegionFor(request.Side);
   }
 }

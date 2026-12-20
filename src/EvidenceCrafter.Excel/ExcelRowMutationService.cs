@@ -851,7 +851,8 @@ public sealed class ExcelRowMutationService
   internal static HashSet<int> ReadRowsWithShapesCore(object worksheet, int firstRow, int lastRow,
     EvidenceCaseLayout? managedLayout, HashSet<EvidenceSide>? managedSides, bool allowEnumeration)
   {
-    var result = new HashSet<int>();
+    var rows = new HashSet<int>();
+    List<(int Start, int End)>? longBands = null;
     var topReads = 0;
     var bottomReads = 0;
     object? shapes = null;
@@ -892,10 +893,13 @@ public sealed class ExcelRowMutationService
               if (managedLayout.SupportsSide(side) && column >= managedLayout.RegionFor(side).FirstColumn + 1 &&
                 column <= managedLayout.RegionFor(side).LastColumn) managedSides.Add(side);
           }
-          for (var row = Math.Max(firstRow, shapeStartRow); row <= Math.Min(lastRow, shapeEndRow); row++)
-          {
-            result.Add(row);
-          }
+          var start = Math.Max(firstRow, shapeStartRow);
+          var end = Math.Min(lastRow, shapeEndRow);
+          // Small bands are cheaper to expand directly; only sort tall bands.
+          if (end - start < 32)
+            for (var row = start; row <= end; row++) rows.Add(row);
+          else
+            (longBands ??= []).Add((start, end));
         }
         finally
         {
@@ -915,7 +919,8 @@ public sealed class ExcelRowMutationService
         if (ShapeCount(shapes) != count)
           throw new InvalidOperationException("The worksheet Shape count changed during inspection.");
       }
-      return result;
+      if (longBands is not null) AddLongShapeBands(longBands, rows);
+      return rows;
     }
     catch (Exception exception) when (IsAutomationFailure(exception) ||
       exception is InvalidComObjectException or InvalidCastException or NotSupportedException or OverflowException or FormatException)
@@ -937,6 +942,18 @@ public sealed class ExcelRowMutationService
         ComRelease.Release(shapes);
         ShapeBoundsReadObserved?.Invoke(topReads, bottomReads);
       }
+    }
+  }
+
+  internal static void AddLongShapeBands(List<(int Start, int End)> coverage, HashSet<int> rows)
+  {
+    coverage.Sort(static (left, right) => left.Start.CompareTo(right.Start));
+    var coveredThrough = 0; // Worksheet rows are 1-based.
+    foreach (var (start, end) in coverage)
+    {
+      for (var row = Math.Max(start, coveredThrough + 1); row <= end; row++)
+        rows.Add(row);
+      coveredThrough = Math.Max(coveredThrough, end);
     }
   }
 
