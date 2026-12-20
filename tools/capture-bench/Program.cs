@@ -5,6 +5,35 @@ using EvidenceCrafter.Core.Models;
 using EvidenceCrafter.Excel;
 
 var service = new ExcelAutomaticPlacementService();
+if (args.Contains("--first-free"))
+{
+  foreach (var count in new[] { 10, 500, 2500, 5000 })
+  foreach (var free in new[] { 1, count })
+  {
+    // Selection above the CASEs, one NEW/OLD pair per completed CASE, in reverse drawing order.
+    var anchors = Enumerable.Range(1, count).Select(i =>
+      new CaseAnchorSignal(3 + (i - 1) * 20, true, true, false, "1", i.ToString())).ToArray();
+    var shapes = anchors.Reverse().Where(a => a != anchors[free - 1]).SelectMany(a =>
+      new[] { 19, 4 }.Select(column => new SnapshotShape($"capture-{a.Row}-{column}",
+        a.Row + 2, a.Row + 6, column, column + 6, true)
+      {
+        TopPoints = (a.Row + 1) * 15 + 2, WidthPoints = 120, HeightPoints = 60, SourceDimensions = new(120, 60),
+      })).ToArray();
+    var end = anchors[^1].Row + 19;
+    var snapshot = new SheetSnapshot("Bench", new(1, 1), 1, end, 1, 32, false, false,
+      new(1, end, end, 3, 32, anchors, [], [], [18]) { NewHeaderColumns = [3] }, [], shapes,
+      Enumerable.Range(anchors[free - 1].Row, 20).ToDictionary(i => i, _ => 15d),
+      Enumerable.Range(3, 30).ToDictionary(i => i, _ => 20d));
+    AutomaticPlacementImage[] incoming = [new("capture.png", new(120, 60))];
+    AutomaticPlacementAnalysisResult Analyze() =>
+      service.AnalyzeSnapshot(snapshot, EvidenceSide.New, incoming, sameCaseThenNext: true);
+    var result = Analyze();
+    if (!result.Succeeded || result.CaseLabel != $"1-{free}" || result.ResolvedSide != EvidenceSide.New)
+      throw new InvalidOperationException(result.Message);
+    Measure($"first-free/{free}/{count}", Analyze, result, count == 10 ? 100 : 1);
+  }
+  return;
+}
 var readShapes = args.Contains("--read-shapes");
 var sameSide = args.Contains("--same-side");
 int[] counts = sameSide ? [6, 100, 1000] : [1, 20, 100, 1000, 5000, 5001];
@@ -61,23 +90,28 @@ foreach (var multipleCases in new[] { false, true })
       snapshot = snapshot with { Shapes = actual, ShapeScope = (3, end) };
       measure = Read;
     }
-    var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Analyze())));
     if (sameSide) Console.Write($"new={batch} ");
     var repetitions = sameSide ? (batch >= 100 ? 1 : count >= 1000 ? 5 : 50) : count < 1000 ? 150 : 15;
-    for (var i = 0; i < repetitions * 4; i++) _ = measure();
-    var samples = new double[21];
-    long bytes = 0;
-    for (var i = 0; i < samples.Length; i++)
-    {
-      var start = Stopwatch.GetTimestamp();
-      var before = GC.GetAllocatedBytesForCurrentThread();
-      for (var j = 0; j < repetitions; j++) _ = measure();
-      bytes += GC.GetAllocatedBytesForCurrentThread() - before;
-      samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repetitions;
-    }
-
-    Array.Sort(samples);
-    Console.WriteLine(FormattableString.Invariant(
-      $"{(multipleCases ? "multiple-case" : "same-case")}/{count}: median={samples[10]:F4} ms p95={samples[19]:F4} ms alloc={bytes / (samples.Length * repetitions)} B result={hash}"));
+    Measure($"{(multipleCases ? "multiple-case" : "same-case")}/{count}", measure, Analyze(), repetitions);
   }
+}
+
+static void Measure(string label, Func<object> measure, AutomaticPlacementAnalysisResult result, int repetitions)
+{
+  var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(result)));
+  for (var i = 0; i < repetitions * 4; i++) _ = measure();
+  var samples = new double[21];
+  long bytes = 0;
+  for (var i = 0; i < samples.Length; i++)
+  {
+    var start = Stopwatch.GetTimestamp();
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    for (var j = 0; j < repetitions; j++) _ = measure();
+    bytes += GC.GetAllocatedBytesForCurrentThread() - before;
+    samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds / repetitions;
+  }
+
+  Array.Sort(samples);
+  Console.WriteLine(FormattableString.Invariant(
+    $"{label}: median={samples[10]:F4} ms p95={samples[19]:F4} ms alloc={bytes / (samples.Length * repetitions)} B result={hash}"));
 }

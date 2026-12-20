@@ -118,6 +118,17 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
     Assert.IsTrue(placed.Succeeded, placed.Message);
     Assert.IsEmpty(placed.AppliedInsertions);
     var original = placed.PlacedImages.Single();
+    // From above the split numbering, NEW is occupied. The advance mode
+    // decides whether preview stays on this CASE's OLD side or moves on.
+    var focus = new ExcelPlacementFocusService().FocusPlacedImage(identity, "OtherTarget", new(1, 1));
+    Assert.IsTrue(focus.Succeeded, focus.Message);
+    foreach (var sameCase in new[] { true, false })
+    {
+      var preview = automatic.Analyze(identity, "OtherTarget", EvidenceSide.New, images, sameCaseThenNext: sameCase);
+      Assert.IsTrue(preview.Succeeded, preview.Message);
+      Assert.AreEqual(sameCase ? "1-1" : "1-2", preview.CaseLabel);
+      Assert.AreEqual(sameCase ? EvidenceSide.Old : EvidenceSide.New, preview.ResolvedSide);
+    }
     var managed = new ExcelManagedShapeService();
     Assert.IsTrue(managed.Delete(identity, original.Target).Succeeded);
     var redone = new ExcelImagePlacementService().PlaceImage(identity, "OtherTarget", original.FocusCell,

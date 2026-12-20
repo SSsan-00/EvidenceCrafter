@@ -561,23 +561,9 @@ public sealed class ExcelAutomaticPlacementService
         return new RequestedCaseResolution(true, activeAnchor.Row, null, string.Empty);
       }
 
-      foreach (var (anchor, layout) in layoutAnalyzer.EnumerateCases(snapshot.LayoutSignals))
-      {
-        var availableSides = sameCaseThenNext && layout.Kind == SideLayoutKind.Both
-          ? new[] { side, side is EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New }
-          : [layout.SupportsSide(side) ? side : EvidenceSide.New];
-        foreach (var candidateSide in availableSides.Distinct())
-        {
-          if (!ExcelCaseNavigationService.IsOccupied(snapshot, layout, candidateSide))
-          {
-            return new RequestedCaseResolution(true, anchor.Row, candidateSide, string.Empty);
-          }
-        }
-      }
-
-      return new RequestedCaseResolution(false, 0, null, anchors.Length == 0
-        ? "Case番号を検出できません。"
-        : "未配置のCaseがありません。");
+      return anchors.Length == 0
+        ? new RequestedCaseResolution(false, 0, null, "Case番号を検出できません。")
+        : FindFirstFreeSide(snapshot, side, sameCaseThenNext);
     }
 
     var normalizedLabel = NormalizeCaseLabel(requestedCaseLabel);
@@ -596,6 +582,42 @@ public sealed class ExcelAutomaticPlacementService
       _ => new RequestedCaseResolution(false, 0, null,
         $"Case '{normalizedLabel}' が複数あります（行: {string.Join(", ", matches.Select(anchor => anchor.Row))}）。"),
     };
+  }
+
+  private RequestedCaseResolution FindFirstFreeSide(SheetSnapshot snapshot, EvidenceSide side, bool sameCaseThenNext)
+  {
+    var shapes = snapshot.Shapes.ToArray();
+    Array.Sort(shapes, static (a, b) => a.StartRow.CompareTo(b.StartRow));
+    var index = 0;
+    var newEnd = 0;
+    var oldEnd = 0;
+    foreach (var (anchor, layout) in layoutAnalyzer.EnumerateCases(snapshot.LayoutSignals))
+    {
+      // CASE ends increase and side columns are sheet-wide. Keep the furthest
+      // end on each side, including shapes starting in an earlier CASE.
+      while (index < shapes.Length && shapes[index].StartRow <= layout.EndRow)
+      {
+        var shape = shapes[index++];
+        if (OverlapsSide(shape, layout.NewRegion)) newEnd = Math.Max(newEnd, shape.EndRow);
+        if (layout.OldRegion is { } old && OverlapsSide(shape, old)) oldEnd = Math.Max(oldEnd, shape.EndRow);
+      }
+
+      bool IsFree(EvidenceSide candidate) => (candidate == EvidenceSide.New ? newEnd : oldEnd) <= layout.StartRow;
+      if (sameCaseThenNext && layout.Kind == SideLayoutKind.Both && !layout.SupportsSide(side)) layout.RegionFor(side);
+      var preferred = layout.SupportsSide(side) ? side : EvidenceSide.New;
+      if (IsFree(preferred)) return new RequestedCaseResolution(true, anchor.Row, preferred, string.Empty);
+      if (sameCaseThenNext && layout.Kind == SideLayoutKind.Both)
+      {
+        var opposite = preferred == EvidenceSide.New ? EvidenceSide.Old : EvidenceSide.New;
+        if (IsFree(opposite)) return new RequestedCaseResolution(true, anchor.Row, opposite, string.Empty);
+      }
+    }
+
+    return new RequestedCaseResolution(false, 0, null, "未配置のCaseがありません。");
+
+    // Selection excludes the header row and the first column of each side.
+    static bool OverlapsSide(SnapshotShape shape, ColumnRange region) =>
+      shape.StartColumn <= region.LastColumn && shape.EndColumn > region.FirstColumn;
   }
 
   public static string FormatCaseLabel(CaseAnchorSignal anchor)

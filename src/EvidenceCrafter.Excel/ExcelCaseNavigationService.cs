@@ -185,17 +185,6 @@ public sealed class ExcelCaseNavigationService
     return index >= 0 ? index : 0;
   }
 
-  internal static bool IsOccupied(
-    SheetSnapshot snapshot,
-    EvidenceCaseLayout layout,
-    EvidenceSide side)
-  {
-    var region = layout.RegionFor(side);
-    return snapshot.Shapes.Any(shape =>
-      shape.StartRow <= layout.EndRow && shape.EndRow >= layout.StartRow + 1 &&
-      shape.StartColumn <= region.LastColumn && shape.EndColumn >= region.FirstColumn + 1);
-  }
-
   internal Block[] AvailableBlocks(SheetSnapshot snapshot, EvidenceSide side, bool sameCaseThenNext)
   {
     var result = new List<Block>();

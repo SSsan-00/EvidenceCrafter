@@ -1,11 +1,20 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using EvidenceCrafter.Core.Models;
 
 namespace EvidenceCrafter.Excel;
 
 internal static class ExcelDispatch
 {
+  internal static bool WorkbookMatches(object workbook, WorkbookIdentity identity)
+  {
+    var name = Convert.ToString(GetRequiredProperty(workbook, "Name"), CultureInfo.CurrentCulture);
+    var fullName = Convert.ToString(GetRequiredProperty(workbook, "FullName"), CultureInfo.CurrentCulture);
+    return string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) &&
+      string.Equals(fullName, identity.FullPath, StringComparison.OrdinalIgnoreCase);
+  }
+
   internal static object GetRequiredProperty(object target, string propertyName, params object[] arguments) =>
     InvokeProperty(target, propertyName, arguments) ??
     throw new InvalidOperationException($"COM property returned null: {propertyName}");

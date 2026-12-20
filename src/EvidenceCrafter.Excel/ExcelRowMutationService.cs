@@ -2225,14 +2225,6 @@ public sealed class ExcelRowMutationService
     return threadId != 0 && processId == identity.ProcessId;
   }
 
-  private static bool WorkbookMatches(object workbook, WorkbookIdentity identity)
-  {
-    var name = Convert.ToString(GetRequiredProperty(workbook, "Name"), CultureInfo.CurrentCulture);
-    var fullName = Convert.ToString(GetRequiredProperty(workbook, "FullName"), CultureInfo.CurrentCulture);
-    return string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) &&
-      string.Equals(fullName, identity.FullPath, StringComparison.OrdinalIgnoreCase);
-  }
-
   private static bool WorkbookWindowMatchesIdentity(object workbook, WorkbookIdentity identity)
   {
     if (identity.WindowSessionToken == IntPtr.Zero)
