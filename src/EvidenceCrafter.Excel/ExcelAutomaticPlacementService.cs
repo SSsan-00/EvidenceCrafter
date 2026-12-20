@@ -641,7 +641,7 @@ public sealed class ExcelAutomaticPlacementService
         ? EvidenceSide.New
         : layout.SupportsSide(fallback) ? fallback : EvidenceSide.New;
 
-  private static RowInsertion ResolveAppliedInsertion(int currentCaseEnd, RowInsertion insertion, bool hasNextCase)
+  internal static RowInsertion ResolveAppliedInsertion(int currentCaseEnd, RowInsertion insertion, bool hasNextCase)
   {
     // A following Case anchor moves down with the insertion and defines the new end.
     // Inserting above the current last row instead moves its content on every retry,
@@ -896,10 +896,23 @@ public sealed class ExcelAutomaticPlacementService
         .Append(System.Globalization.CultureInfo.InvariantCulture, $"{shape.TopPoints:R},{shape.WidthPoints:R},{shape.HeightPoints:R},{shape.HorizontalOffsetPoints:R},{shape.VerticalOffsetPoints:R},{shape.SourceDimensions?.WidthPoints:R},{shape.SourceDimensions?.HeightPoints:R}|");
     }
 
+    // Uniform rows share the formatted value, never the row key. Distinguish -0 from +0.
+    Span<char> formattedHeight = stackalloc char[32];
+    var length = 0;
+    long previousBits = 0;
     foreach (var height in snapshot.RowHeights.OrderBy(pair => pair.Key))
     {
-      text.Append('R').Append(height.Key).Append('=')
-        .Append(System.Globalization.CultureInfo.InvariantCulture, $"{height.Value:R}|");
+      var bits = BitConverter.DoubleToInt64Bits(height.Value);
+      if (length == 0 || bits != previousBits)
+      {
+        previousBits = bits;
+        if (!height.Value.TryFormat(formattedHeight, out length, "R", System.Globalization.CultureInfo.InvariantCulture))
+          length = 0;
+      }
+      text.Append('R').Append(height.Key).Append('=');
+      if (length > 0) text.Append(formattedHeight[..length]);
+      else text.Append(height.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+      text.Append('|');
     }
 
     foreach (var width in snapshot.ColumnWidths.OrderBy(pair => pair.Key))
