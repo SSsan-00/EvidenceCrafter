@@ -449,11 +449,6 @@ public sealed class ExcelApplicationSessionMonitor : IDisposable
     exception is COMException or TargetInvocationException or MissingMemberException or
       InvalidOperationException or InvalidCastException or ArgumentException;
 
-  private static int GetAutomationHResult(Exception exception) =>
-    exception is TargetInvocationException { InnerException: not null } invocationException
-      ? invocationException.InnerException!.HResult
-      : exception.HResult;
-
   [ComVisible(true)]
   [Guid("00024413-0000-0000-C000-000000000046")]
   [InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using EvidenceCrafter.Core.Models;
@@ -985,11 +984,6 @@ public sealed class ExcelManagedShapeService
     var value = ReadFiniteDouble(target, propertyName);
     return value > 0 ? value : throw new InvalidOperationException($"Invalid Shape {propertyName}.");
   }
-
-  private static int GetAutomationHResult(Exception exception) =>
-    exception is TargetInvocationException { InnerException: not null } invocationException
-      ? invocationException.InnerException!.HResult
-      : exception.HResult;
 
   private readonly record struct Optional<T>(T Value)
   {

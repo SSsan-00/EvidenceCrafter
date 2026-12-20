@@ -319,6 +319,66 @@ public sealed class AutomaticPlacementServiceTests
   }
 
   [TestMethod]
+  public void BatchImageFailure_UnverifiedRollbackPreservesEarlierImagesAndAllInsertedRows()
+  {
+    var service = new ExcelAutomaticPlacementService();
+    foreach (var side in new[] { EvidenceSide.New, EvidenceSide.Old })
+    foreach (var nextRow in new[] { 13, 53 })
+    foreach (var count in new[] { 2, 3, 4 })
+    {
+      var signals = FixtureLoader.LoadLayout("default-final-case.json") with
+      {
+        Anchors = [new(3, true, true, false, "1", "1"), new(nextRow, true, true, false, "1", "2")],
+      };
+      var images = Enumerable.Range(0, count).Select(i =>
+        new AutomaticPlacementImage($"{i}.png", new(120, 80))).ToArray();
+      var analysis = service.AnalyzeSnapshot(Snapshot(signals), side, images, requestedCaseLabel: "1-1");
+      Assert.IsTrue(analysis.Succeeded, analysis.Message);
+      Assert.HasCount(count, analysis.Steps);
+
+      // The final picture failed after its own row insertions, before joining the verified images.
+      var rows = analysis.Steps.SelectMany(step => step.Plan.Insertions)
+        .Select(row => new AppliedRowInsertion("Evidence", row.AtRow, row.Count, row.Reason)).ToArray();
+      Assert.AreEqual(nextRow == 13, analysis.Steps[^1].Plan.Insertions.Count > 0);
+      var placed = analysis.Steps.Take(count - 1).Select(step =>
+      {
+        var cell = step.Plan.FocusCell;
+        var metadata = new ManagedShapeMetadata(1, side, cell);
+        var target = new ManagedShapeTarget($"EST_IMG_{step.Index:X32}", "Evidence", metadata.Serialize(),
+          metadata, cell, 0, (cell.Row - 1) * 15 + 2, 120, 80);
+        return new AutomaticPlacedImage(step.Index, target.ShapeName, "Evidence", cell, true, target, step.Plan);
+      }).ToArray();
+
+      foreach (var (unknown, recovered) in new[] { (true, false), (false, true), (false, false) })
+      {
+        var failure = ImagePlacementResult.Failed($"image {count}") with { MutationMayHaveOccurred = unknown };
+        var calls = 0;
+        var compensation = new AutomaticPlacementResult(false, recovered, analysis, placed, rows,
+          recovered ? [] : ["delete failed"], recovered ? "compensated" : "stop");
+        var result = ExcelAutomaticPlacementService.HandleImageFailure(analysis, [.. placed], [.. rows], failure, () =>
+        {
+          calls++;
+          return compensation;
+        });
+        Assert.AreEqual(unknown ? 0 : 1, calls, $"{side}, next CASE row {nextRow}, image {count}");
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(recovered, result.CompensationSucceeded);
+        Assert.AreSame(failure, result.ImageFailure);
+        Assert.AreSame(analysis, result.Analysis);
+        if (!unknown)
+        {
+          Assert.AreEqual(compensation with { ImageFailure = failure }, result);
+          continue;
+        }
+        CollectionAssert.AreEqual(placed, result.PlacedImages.ToArray());
+        CollectionAssert.AreEqual(rows, result.AppliedInsertions.ToArray());
+        CollectionAssert.AreEqual(new[] { failure.Message }, result.CompensationErrors.ToArray());
+        Assert.AreEqual(failure.Message, result.Message);
+      }
+    }
+  }
+
+  [TestMethod]
   public void AnalyzeSnapshot_SameSideBatchRejectsInvalidHeightReachedByLaterImage()
   {
     var signals = FixtureLoader.LoadLayout("default-final-case.json");
@@ -805,7 +865,8 @@ public sealed class AutomaticPlacementServiceTests
     const int count = 500;
     var anchors = new CountingList<CaseAnchorSignal>(Enumerable.Range(1, count).Select(i =>
       new CaseAnchorSignal(3 + (i - 1) * 10, i == 1, true, false, i == 1 ? "１" : null, i.ToString())).ToArray());
-    var signals = new SheetLayoutSignals(1, 5002, 5002, 3, 32, anchors, [], [], [18]) { NewHeaderColumns = [3] };
+    var headers = new CountingList<int>([18]);
+    var signals = new SheetLayoutSignals(1, 5002, 5002, 3, 32, anchors, [], [], headers) { NewHeaderColumns = [3] };
     var shapes = new CountingList<SnapshotShape>([new SnapshotShape("crossing", 4, 4992, 4, 25, false)]);
     var snapshot = Snapshot(signals) with
     {
@@ -815,6 +876,7 @@ public sealed class AutomaticPlacementServiceTests
 
     var blocks = new ExcelCaseNavigationService().AvailableBlocks(snapshot, EvidenceSide.Old, sameCaseThenNext: true);
     var navigationPasses = anchors.Passes;
+    var headerPasses = headers.Passes;
     Assert.HasCount(2 * count, blocks);
     Assert.AreEqual(EvidenceSide.New, blocks[^2].Side);
     Assert.AreEqual(EvidenceSide.Old, blocks[^1].Side);
@@ -830,6 +892,8 @@ public sealed class AutomaticPlacementServiceTests
     Console.WriteLine($"Anchor passes: navigation={navigationPasses}, preview={previewPasses}. Shape passes: {shapes.Passes}");
     Assert.IsTrue(navigationPasses <= 3 && previewPasses <= 8);
     Assert.IsLessThanOrEqualTo(10, shapes.Passes, "Repeated shape scans");
+    Assert.IsLessThanOrEqualTo(3, headerPasses, "Repeated header scans during navigation");
+    Assert.IsLessThanOrEqualTo(8, headers.Passes - headerPasses, "Repeated header scans during preview");
   }
 
   private sealed class CountingList<T>(T[] items) : IReadOnlyList<T>

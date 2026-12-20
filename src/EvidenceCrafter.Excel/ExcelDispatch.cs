@@ -45,6 +45,12 @@ internal static class ExcelDispatch
     _ = target.GetType().InvokeMember(propertyName, BindingFlags.SetProperty, binder: null, target, [value],
       CultureInfo.CurrentCulture);
 
+  // Unwrap one dispatch call. Snapshot capture separately unwraps nested invocations.
+  internal static int GetAutomationHResult(Exception exception) =>
+    exception is TargetInvocationException { InnerException: not null } invocationException
+      ? invocationException.InnerException!.HResult
+      : exception.HResult;
+
   internal static bool IsAutomationFailure(Exception exception) =>
     exception is COMException or TargetInvocationException or MissingMemberException or InvalidOperationException;
 }
