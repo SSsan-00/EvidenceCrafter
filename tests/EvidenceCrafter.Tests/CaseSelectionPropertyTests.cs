@@ -10,6 +10,31 @@ public sealed class CaseSelectionPropertyTests
   private readonly AutomaticPlacementImage image = new("capture.png", new(120, 60));
 
   [TestMethod]
+  public void Navigation_ExplicitCaseOverridesActiveRowAndMissingLabelStopsTheSearch()
+  {
+    var navigation = new ExcelCaseNavigationService();
+    foreach (var both in new[] { false, true })
+    foreach (var sameCase in new[] { false, true })
+    foreach (var requested in new[] { EvidenceSide.New, EvidenceSide.Old })
+    {
+      var snapshot = Snapshot([new(6, true, true, false, "１", "01"),
+        new(26, false, true, false, null, "２"), new(46, false, true, false, null, "3")], both);
+      var blocks = navigation.AvailableBlocks(snapshot, requested, sameCase);
+      var side = both ? requested : EvidenceSide.New;
+      int Find(string? label, int activeRow = 50) =>
+        ExcelCaseNavigationService.FindCurrentIndex(blocks, activeRow, label, side);
+
+      var first = blocks[Find("1-01")];
+      Assert.AreEqual((6, side), (first.Anchor.Row, first.Side));
+      Assert.AreEqual(-1, Find("1-1"));
+      Assert.AreEqual(-1, Find("1-4"));
+      var middle = blocks[Find(null, 45)];
+      Assert.AreEqual((26, side), (middle.Anchor.Row, middle.Side));
+      Assert.AreEqual(0, Find(null, 1));
+    }
+  }
+
+  [TestMethod]
   public void SplitNumbers_UseMinorRowsForNavigationPlacementAndDuplicateDetection()
   {
     foreach (var firstGap in new[] { 0, 1, 4 })
