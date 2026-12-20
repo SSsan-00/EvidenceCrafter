@@ -278,7 +278,8 @@ public sealed class ExcelSheetSnapshotService
     try
     {
       captureStage = "resolving the target worksheet";
-      worksheet = ResolveWorksheet(application, workbook, worksheetName, out var resolvedName);
+      // Snapshot capture follows the target workbook even when another workbook has focus.
+      worksheet = ResolveWorksheet(activeSheetOwner: workbook, workbook, worksheetName, out var resolvedName);
       captureStage = "activating the target worksheet";
       ActivateTargetWorksheet(application, workbook, worksheet);
       workbookActiveSheet = GetRequiredProperty(workbook, "ActiveSheet");
@@ -1238,55 +1239,6 @@ public sealed class ExcelSheetSnapshotService
         }
       }
       return names;
-    }
-    finally
-    {
-      ComRelease.Release(worksheets);
-    }
-  }
-
-  private static object ResolveWorksheet(
-    object application,
-    object workbook,
-    string worksheetName,
-    out string resolvedName)
-  {
-    if (string.Equals(worksheetName, "ActiveSheet", StringComparison.OrdinalIgnoreCase))
-    {
-      var activeSheet = GetRequiredProperty(workbook, "ActiveSheet");
-      try
-      {
-        resolvedName = Convert.ToString(
-            GetRequiredProperty(activeSheet, "Name"),
-            CultureInfo.CurrentCulture) ??
-          throw new InvalidOperationException("The active Excel sheet has no name.");
-        return activeSheet;
-      }
-      catch
-      {
-        ComRelease.Release(activeSheet);
-        throw;
-      }
-    }
-
-    var worksheets = GetRequiredProperty(workbook, "Worksheets");
-    try
-    {
-      var worksheet = InvokeProperty(worksheets, "Item", worksheetName) ??
-        throw new InvalidOperationException($"Worksheet was not found: {worksheetName}");
-      try
-      {
-        resolvedName = Convert.ToString(
-            GetRequiredProperty(worksheet, "Name"),
-            CultureInfo.CurrentCulture) ??
-          throw new InvalidOperationException("The selected Excel sheet has no name.");
-        return worksheet;
-      }
-      catch
-      {
-        ComRelease.Release(worksheet);
-        throw;
-      }
     }
     finally
     {

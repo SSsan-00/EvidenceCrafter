@@ -15,6 +15,51 @@ internal static class ExcelDispatch
       string.Equals(fullName, identity.FullPath, StringComparison.OrdinalIgnoreCase);
   }
 
+  internal static object ResolveWorksheet(
+    object activeSheetOwner,
+    object workbook,
+    string worksheetName,
+    out string resolvedName)
+  {
+    if (string.Equals(worksheetName, "ActiveSheet", StringComparison.OrdinalIgnoreCase))
+    {
+      var activeSheet = GetRequiredProperty(activeSheetOwner, "ActiveSheet");
+      try
+      {
+        resolvedName = Convert.ToString(GetRequiredProperty(activeSheet, "Name"), CultureInfo.CurrentCulture) ??
+          throw new InvalidOperationException("The active Excel sheet has no name.");
+        return activeSheet;
+      }
+      catch
+      {
+        ComRelease.Release(activeSheet);
+        throw;
+      }
+    }
+
+    var worksheets = GetRequiredProperty(workbook, "Worksheets");
+    try
+    {
+      var worksheet = InvokeProperty(worksheets, "Item", worksheetName) ??
+        throw new InvalidOperationException($"Worksheet was not found: {worksheetName}");
+      try
+      {
+        resolvedName = Convert.ToString(GetRequiredProperty(worksheet, "Name"), CultureInfo.CurrentCulture) ??
+          throw new InvalidOperationException("The selected Excel sheet has no name.");
+        return worksheet;
+      }
+      catch
+      {
+        ComRelease.Release(worksheet);
+        throw;
+      }
+    }
+    finally
+    {
+      ComRelease.Release(worksheets);
+    }
+  }
+
   internal static object GetRequiredProperty(object target, string propertyName, params object[] arguments) =>
     InvokeProperty(target, propertyName, arguments) ??
     throw new InvalidOperationException($"COM property returned null: {propertyName}");
