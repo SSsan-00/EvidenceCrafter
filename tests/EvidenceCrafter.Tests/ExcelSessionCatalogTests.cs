@@ -88,6 +88,26 @@ public sealed class ExcelSessionCatalogTests
       new NotSupportedException("COM target does not implement IDispatch.")));
   }
 
+  [TestMethod]
+  public void DiscoveryFailure_UnwrapsExactlyOneInvocationException()
+  {
+    var denied = new COMException("denied", unchecked((int)0x80070005));
+    var wrapped = new TargetInvocationException(denied);
+    StringAssert.Contains(ExcelSessionCatalog.DescribeDiscoveryFailure(denied), "0x80070005");
+    foreach (var exception in new Exception[]
+    {
+      new TargetInvocationException(wrapped),
+      new TargetInvocationException(null),
+      new InvalidOperationException("outer", denied),
+    })
+    {
+      var message = ExcelSessionCatalog.DescribeDiscoveryFailure(exception);
+      var expected = exception is TargetInvocationException ? wrapped.HResult : exception.HResult;
+      StringAssert.Contains(message, $"0x{expected:X8}");
+      Assert.DoesNotContain("権限レベル", message);
+    }
+  }
+
   [DllImport("ole32.dll")]
   private static extern int CreateStreamOnHGlobal(
     nint memory,

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using EvidenceCrafter.Core.Models;
@@ -814,11 +813,6 @@ public sealed class ExcelImagePlacementService
     var value = Convert.ToDouble(GetRequiredProperty(target, propertyName), CultureInfo.InvariantCulture);
     return value;
   }
-
-  private static int GetAutomationHResult(Exception exception) =>
-    exception is TargetInvocationException { InnerException: not null } invocationException
-      ? invocationException.InnerException!.HResult
-      : exception.HResult;
 
   private static class NativeMethods
   {

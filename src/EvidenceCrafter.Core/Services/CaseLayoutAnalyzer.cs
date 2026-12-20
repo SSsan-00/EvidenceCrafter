@@ -20,12 +20,12 @@ public sealed class CaseLayoutAnalyzer
   public IEnumerable<(CaseAnchorSignal Anchor, EvidenceCaseLayout Layout)> EnumerateCases(SheetLayoutSignals signals)
   {
     // Each confirmed anchor replaces the selection, which may be outside the Evidence region.
-    if (ValidateSheet(signals, checkActiveRow: false, out var anchors) is not null) yield break;
+    if (ValidateSheet(signals, checkActiveRow: false, out var anchors) is not null || anchors.Length == 0 ||
+      ResolveRegions(signals, out var newRegion, out var oldRegion) is not null) yield break;
+    // Unique sorted anchors are inside their own CASE. Only Analyze needs border warnings and reasons.
     for (var index = 0; index < anchors.Length; index++)
     {
-      var anchor = anchors[index];
-      var result = AnalyzeCase(signals with { ActiveRow = anchor.Row }, anchors, index);
-      if (result.Layout is { } layout) yield return (anchor, layout);
+      yield return (anchors[index], CreateLayout(signals, anchors, index, newRegion, oldRegion));
     }
   }
 
@@ -93,16 +93,11 @@ public sealed class CaseLayoutAnalyzer
     return null;
   }
 
-  private static LayoutAnalysisResult AnalyzeCase(SheetLayoutSignals signals, CaseAnchorSignal[] anchors, int index)
+  private static LayoutAnalysisResult? ResolveRegions(
+    SheetLayoutSignals signals, out ColumnRange newRegion, out ColumnRange? oldRegion)
   {
-    var current = anchors[index];
-    var next = index + 1 < anchors.Length ? anchors[index + 1] : null;
-    var endRow = next is null ? signals.LogicalEvidenceLastRow : next.Row - 1;
-    if (signals.ActiveRow > endRow)
-    {
-      return LayoutAnalysisResult.Unsafe("The active row is below the resolved Case boundary.");
-    }
-
+    newRegion = default;
+    oldRegion = null;
     var newHeaders = signals.NewHeaderColumns.Distinct().ToArray();
     var oldHeaders = signals.OldHeaderColumns.Distinct().ToArray();
     if (newHeaders.Length != 1 || newHeaders[0] != signals.NewFirstColumn || oldHeaders.Length > 1 ||
@@ -116,13 +111,41 @@ public sealed class CaseLayoutAnalyzer
       return LayoutAnalysisResult.Unsafe("The Evidence right edge cannot be determined safely; border right edges cannot replace it.");
     }
 
-    var newRegion = new ColumnRange(signals.NewFirstColumn, oldHeaders.Length == 0 ? lastColumn : oldHeaders[0] - 1);
-    ColumnRange? oldRegion = oldHeaders.Length == 0 ? null : new ColumnRange(oldHeaders[0], lastColumn);
+    newRegion = new ColumnRange(signals.NewFirstColumn, oldHeaders.Length == 0 ? lastColumn : oldHeaders[0] - 1);
+    oldRegion = oldHeaders.Length == 0 ? null : new ColumnRange(oldHeaders[0], lastColumn);
     if (newRegion.Count < 2 || oldRegion is { Count: < 2 })
     {
       return LayoutAnalysisResult.Unsafe("Each available Side must contain at least two columns for the image inset.");
     }
 
+    return null;
+  }
+
+  private static int EndRow(SheetLayoutSignals signals, CaseAnchorSignal[] anchors, int index) =>
+    index + 1 < anchors.Length ? anchors[index + 1].Row - 1 : signals.LogicalEvidenceLastRow;
+
+  private static EvidenceCaseLayout CreateLayout(SheetLayoutSignals signals, CaseAnchorSignal[] anchors,
+    int index, ColumnRange newRegion, ColumnRange? oldRegion) =>
+    new(anchors[index].Row, EndRow(signals, anchors, index), newRegion, oldRegion)
+    {
+      CanDeleteTrailingRows = index + 1 < anchors.Length,
+    };
+
+  private static LayoutAnalysisResult AnalyzeCase(SheetLayoutSignals signals, CaseAnchorSignal[] anchors, int index)
+  {
+    if (signals.ActiveRow > EndRow(signals, anchors, index))
+    {
+      return LayoutAnalysisResult.Unsafe("The active row is below the resolved Case boundary.");
+    }
+
+    var failure = ResolveRegions(signals, out var newRegion, out var oldRegion);
+    if (failure is not null) return failure;
+
+    var current = anchors[index];
+    var next = index + 1 < anchors.Length ? anchors[index + 1] : null;
+    var layout = CreateLayout(signals, anchors, index, newRegion, oldRegion);
+    var endRow = layout.EndRow;
+    var lastColumn = layout.LastEvidenceColumn;
     var reasons = new List<string>
     {
       $"Case {current.ColumnAValue}-{current.ColumnBValue} resolved at row {current.Row}.",
@@ -141,12 +164,6 @@ public sealed class CaseLayoutAnalyzer
       reasons.Add("Warning: border signals disagree with numbering or Side headers; numbering and headers take precedence.");
     }
 
-    return new LayoutAnalysisResult(
-      new EvidenceCaseLayout(current.Row, endRow, newRegion, oldRegion)
-      {
-        CanDeleteTrailingRows = next is not null,
-      },
-      LayoutConfidence.High,
-      reasons);
+    return new LayoutAnalysisResult(layout, LayoutConfidence.High, reasons);
   }
 }

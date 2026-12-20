@@ -496,11 +496,8 @@ public sealed class ExcelAutomaticPlacementService
         topPointsOverride: verifiedStep.Pair?.TargetTopPoints);
       if (!placement.Succeeded)
       {
-        if (placement.MutationMayHaveOccurred)
-          return new AutomaticPlacementResult(false, false, initialAnalysis, placed, appliedRows,
-            [placement.Message], placement.Message) { ImageFailure = placement };
-        return Compensate(workbook, initialAnalysis, placed, appliedRows, placement.Message)
-          with { ImageFailure = placement };
+        return HandleImageFailure(initialAnalysis, placed, appliedRows, placement,
+          () => Compensate(workbook, initialAnalysis, placed, appliedRows, placement.Message));
       }
 
       placed.Add(new AutomaticPlacedImage(
@@ -656,6 +653,20 @@ public sealed class ExcelAutomaticPlacementService
         Reason = $"{insertion.Reason} Insert above the Case bottom boundary.",
       }
       : insertion;
+  }
+
+  internal static AutomaticPlacementResult HandleImageFailure(
+    AutomaticPlacementAnalysisResult analysis,
+    IReadOnlyList<AutomaticPlacedImage> placed,
+    IReadOnlyList<AppliedRowInsertion> insertedRows,
+    ImagePlacementResult failure,
+    Func<AutomaticPlacementResult> compensate)
+  {
+    // An unverified image may still occupy the inserted rows. Leave the entire batch for recovery.
+    if (failure.MutationMayHaveOccurred)
+      return new AutomaticPlacementResult(false, false, analysis, placed, insertedRows,
+        [failure.Message], failure.Message) { ImageFailure = failure };
+    return compensate() with { ImageFailure = failure };
   }
 
   private AutomaticPlacementResult Compensate(

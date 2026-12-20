@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
@@ -2329,11 +2328,6 @@ public sealed class ExcelRowMutationService
       }
     }
   }
-
-  private static int GetAutomationHResult(Exception exception) =>
-    exception is TargetInvocationException { InnerException: not null } invocationException
-      ? invocationException.InnerException!.HResult
-      : exception.HResult;
 
   private sealed record RowMutationPlan(
     RowMutationOperation Operation,

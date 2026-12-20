@@ -366,11 +366,6 @@ public sealed class ExcelSessionCatalog : IExcelSessionCatalog
     exception is MissingMemberException ||
     GetAutomationHResult(exception) is unchecked((int)0x80020003) or unchecked((int)0x80020006);
 
-  private static int GetAutomationHResult(Exception exception) =>
-    exception is TargetInvocationException { InnerException: not null } invocationException
-      ? invocationException.InnerException!.HResult
-      : exception.HResult;
-
   private static string CreateConnectionId(
     nint windowHandle,
     uint processId,
