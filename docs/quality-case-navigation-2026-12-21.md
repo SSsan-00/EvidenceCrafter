@@ -43,3 +43,20 @@
 3経路×アクティブ名の有無×5条件（大文字の ACTIVESHEET、名前指定、欠落、名前なし、
 Item 例外）で解決名または例外型と文言が一致。関連70試験が成功。
 代役による遅延バインドの検査であり、実 COM の参照数・ウィンドウ操作は未検証。
+
+## 3. CASE 末尾整理と Undo の名前定義（8d9d76b）
+
+既存の実 Excel 試験は行未変更の整理中止後の移動、結果不明時の次操作拒否、定義名付きの
+削除・復元を検査する。通常試験に欠けていた [Names.Item の呼び出し](review-case-tail-navigation-2026-10-01.md)
+を補った。メソッドだけを持つ代役から実装の `CaptureNameMap` と `RestoreNameMap` を直接検査。
+0／1／3件で欠落する名前の全組合せ（計11条件）を生成し、残った参照先を変更して逆順にしても
+元の名前と式が復元された。欠落時は代役が null を返す。実 Excel の欠落時の挙動や UI は対象外。
+
+一時コピーで取得側と復元側をそれぞれ単独で修正前のプロパティ呼び出しに戻した。
+どちらも0件だけ成功、1件と3件は該当箇所の `MissingMethodException` で失敗。
+通常版は行安全性の11試験が成功。最終ビルドは警告・エラー0、通常試験256件成功、スキップ0。
+
+```powershell
+dotnet build EvidenceCrafter.sln -c Release --artifacts-path $out -p:NuGetAudit=false
+dotnet test tests/EvidenceCrafter.Tests -c Release --artifacts-path $out --no-build --filter 'TestCategory!=ExcelIntegration'
+```
