@@ -307,14 +307,6 @@ public sealed class ExcelPlacementFocusService : IPlacementFocusService
     return threadId != 0 && processId != 0 && processId == identity.ProcessId;
   }
 
-  private static bool WorkbookMatches(object workbook, WorkbookIdentity identity)
-  {
-    var name = Convert.ToString(GetRequiredProperty(workbook, "Name"), CultureInfo.CurrentCulture);
-    var fullName = Convert.ToString(GetRequiredProperty(workbook, "FullName"), CultureInfo.CurrentCulture);
-    return string.Equals(name, identity.Name, StringComparison.OrdinalIgnoreCase) &&
-      string.Equals(fullName, identity.FullPath, StringComparison.OrdinalIgnoreCase);
-  }
-
   private static bool TryGetWorkbookWindowIdentity(
     object workbook,
     out nint windowHandle,

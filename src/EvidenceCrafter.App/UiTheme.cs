@@ -55,8 +55,6 @@ internal static class UiTheme
     PrimaryHover = Mix(Primary, TextOn(Primary), 0.16);
   }
 
-  internal static void SetDarkMode(bool enabled) => SetThemeIntensity(enabled ? 100 : 0);
-
   internal static void StyleForm(Form form)
   {
     SetRole(form, Role.Form);
