@@ -683,7 +683,7 @@ public sealed class ExcelRowMutationService
       }
 
       if (!WorkbookWindowMatchesIdentity(workbook, identity) ||
-        Convert.ToBoolean(GetRequiredProperty(workbook, "ReadOnly"), CultureInfo.InvariantCulture))
+        IsWorkbookReadOnly(workbook))
       {
         return RowSafetySnapshotResult.Failed(
           resolvedWorksheetName,
@@ -1227,9 +1227,7 @@ public sealed class ExcelRowMutationService
           "The target Workbook window changed before the row mutation; no rows were changed.");
       }
 
-      if (Convert.ToBoolean(
-        GetRequiredProperty(workbook, "ReadOnly"),
-        CultureInfo.InvariantCulture))
+      if (IsWorkbookReadOnly(workbook))
       {
         return RowMutationResult.Failed(
           plan.Operation,
@@ -2157,14 +2155,6 @@ public sealed class ExcelRowMutationService
       // Copy-mode cleanup must not hide the result of the row operation.
     }
   }
-
-  private static bool IsWorksheetProtected(object worksheet) =>
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectContents"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectDrawingObjects"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectScenarios"), CultureInfo.InvariantCulture);
-
-  private static bool IsWorkbookReadOnly(object workbook) =>
-    Convert.ToBoolean(GetRequiredProperty(workbook, "ReadOnly"), CultureInfo.InvariantCulture);
 
   private static bool ApplicationMatches(object application, WorkbookIdentity identity)
   {

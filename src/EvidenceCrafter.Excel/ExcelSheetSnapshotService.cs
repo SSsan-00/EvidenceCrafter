@@ -452,7 +452,7 @@ public sealed class ExcelSheetSnapshotService
         lastRow,
         firstColumn,
         lastColumn,
-        Convert.ToBoolean(GetRequiredProperty(workbook, "ReadOnly"), CultureInfo.InvariantCulture),
+        IsWorkbookReadOnly(workbook),
         IsWorksheetProtected(worksheet),
         signals,
         cells,
@@ -1245,11 +1245,6 @@ public sealed class ExcelSheetSnapshotService
       ComRelease.Release(worksheets);
     }
   }
-
-  private static bool IsWorksheetProtected(object worksheet) =>
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectContents"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectDrawingObjects"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectScenarios"), CultureInfo.InvariantCulture);
 
   private static bool ApplicationMatches(object application, WorkbookIdentity identity)
   {

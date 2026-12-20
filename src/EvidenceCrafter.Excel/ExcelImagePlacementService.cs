@@ -635,14 +635,6 @@ public sealed class ExcelImagePlacementService
       Convert.ToInt32(GetRequiredProperty(cell, "Row"), CultureInfo.InvariantCulture),
       Convert.ToInt32(GetRequiredProperty(cell, "Column"), CultureInfo.InvariantCulture));
 
-  private static bool IsWorksheetProtected(object worksheet) =>
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectContents"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectDrawingObjects"), CultureInfo.InvariantCulture) ||
-    Convert.ToBoolean(GetRequiredProperty(worksheet, "ProtectScenarios"), CultureInfo.InvariantCulture);
-
-  private static bool IsWorkbookReadOnly(object workbook) =>
-    Convert.ToBoolean(GetRequiredProperty(workbook, "ReadOnly"), CultureInfo.InvariantCulture);
-
   private static bool IsValidCell(CellReference cell) =>
     cell.Row is >= 1 and <= ExcelWorksheetLimits.MaximumRow &&
     cell.Column is >= 1 and <= ExcelWorksheetLimits.MaximumColumn;

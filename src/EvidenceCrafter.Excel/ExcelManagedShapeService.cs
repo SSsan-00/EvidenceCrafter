@@ -880,12 +880,7 @@ public sealed class ExcelManagedShapeService
 
   private static bool CanMutateWorkbook(object workbook, WorkbookIdentity identity) =>
     WorkbookWindowMatchesIdentity(workbook, identity) &&
-    !ReadBoolean(workbook, "ReadOnly");
-
-  private static bool IsWorksheetProtected(object worksheet) =>
-    ReadBoolean(worksheet, "ProtectContents") ||
-    ReadBoolean(worksheet, "ProtectDrawingObjects") ||
-    ReadBoolean(worksheet, "ProtectScenarios");
+    !IsWorkbookReadOnly(workbook);
 
   private static bool ApplicationMatches(object application, WorkbookIdentity identity)
   {
@@ -969,9 +964,6 @@ public sealed class ExcelManagedShapeService
       // Compensation is best effort; the caller reports the original failure.
     }
   }
-
-  private static bool ReadBoolean(object target, string propertyName) =>
-    Convert.ToBoolean(GetRequiredProperty(target, propertyName), CultureInfo.InvariantCulture);
 
   private static double ReadFiniteDouble(object target, string propertyName)
   {
