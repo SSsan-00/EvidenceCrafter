@@ -5,6 +5,41 @@ using EvidenceCrafter.Core.Models;
 using EvidenceCrafter.Excel;
 
 var service = new ExcelAutomaticPlacementService();
+if (args.Contains("--confirm"))
+{
+  // Explicit CASE after preview. Only the target CASE supplies shape geometry and measured rows.
+  foreach (var (cases, count, mixed) in new[] { (10, 2, false), (500, 2, false), (5000, 2, false),
+    (1, 6, false), (1, 100, false), (1, 1000, false), (1, 1000, true) })
+  {
+    var anchors = Enumerable.Range(1, cases).Select(i =>
+      new CaseAnchorSignal(3 + (i - 1) * 20, true, true, false, "1", i.ToString())).ToArray();
+    var start = anchors[^1].Row;
+    var end = cases == 1 ? 7 * count + 6 : start + 19;
+    var shapes = Enumerable.Range(0, count).Reverse().Select(i =>
+    {
+      var row = cases == 1 ? 5 + 7 * i : start + 2;
+      var column = cases == 1 || i == 0 ? 4 : 19;
+      return new SnapshotShape($"EST_IMG_{i:X32}", row, row + 4, column, column + 6, true)
+      {
+        TopPoints = row * 15 + 2, WidthPoints = 120, HeightPoints = 60, SourceDimensions = new(120, 60),
+      };
+    }).ToArray();
+    var snapshot = new SheetSnapshot("Bench", new(1, 1), 1, end, 1, 32, false, false,
+      new(1, end, end, 3, 32, anchors, [], [], [18]) { NewHeaderColumns = [3] }, [], shapes,
+      Enumerable.Range(start, end - start + 1).ToDictionary(i => i, i => mixed ? 14.25 + i % 4 : 15d),
+      Enumerable.Range(3, 30).ToDictionary(i => i, _ => 20d)) { ShapeScope = cases == 1 ? null : (start, end) };
+    AutomaticPlacementImage[] incoming = [new("capture.png", new(120, 80))];
+    var label = $"1-{cases}";
+    AutomaticPlacementAnalysisResult Analyze() =>
+      service.AnalyzeSnapshot(snapshot, EvidenceSide.New, incoming, requestedCaseLabel: label, sameCaseThenNext: true);
+    var result = Analyze();
+    if (!result.Succeeded || result.CaseLabel != label || result.AnalysisRow != start)
+      throw new InvalidOperationException(result.Message);
+    Measure($"confirm/{cases}/{count}/{(mixed ? "mixed" : "uniform")}", Analyze, result,
+      Math.Max(cases, count) switch { < 20 => 50, < 500 => 10, <= 1000 => 3, _ => 1 });
+  }
+  return;
+}
 if (args.Contains("--first-free"))
 {
   foreach (var count in new[] { 10, 500, 2500, 5000 })

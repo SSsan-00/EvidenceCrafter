@@ -7,6 +7,16 @@ namespace EvidenceCrafter.Excel;
 
 internal static class ExcelDispatch
 {
+  internal static bool ReadBoolean(object target, string propertyName) =>
+    Convert.ToBoolean(GetRequiredProperty(target, propertyName), CultureInfo.InvariantCulture);
+
+  internal static bool IsWorksheetProtected(object worksheet) =>
+    ReadBoolean(worksheet, "ProtectContents") ||
+    ReadBoolean(worksheet, "ProtectDrawingObjects") ||
+    ReadBoolean(worksheet, "ProtectScenarios");
+
+  internal static bool IsWorkbookReadOnly(object workbook) => ReadBoolean(workbook, "ReadOnly");
+
   internal static bool WorkbookMatches(object workbook, WorkbookIdentity identity)
   {
     var name = Convert.ToString(GetRequiredProperty(workbook, "Name"), CultureInfo.CurrentCulture);

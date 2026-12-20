@@ -174,6 +174,42 @@ public sealed class CaseSelectionPropertyTests
     }
   }
 
+  [TestMethod]
+  public void Backfill_TailExpansionLeavesLastContentInPlaceAndMovesNextAnchorOnce()
+  {
+    foreach (var end in new[] { 16, 26, 40 })
+    foreach (var side in new[] { EvidenceSide.New, EvidenceSide.Old })
+    foreach (var column in new[] { 4, 19 })
+    {
+      var marker = new SnapshotCell(end, column, true, false, false, false);
+      AutomaticPlacementAnalysisResult Analyze(int nextRow) =>
+        service.AnalyzeSnapshot(Snapshot([new(6, true, true, false, "1", "1"),
+          new(nextRow, false, true, false, null, "2")]) with { Cells = [marker] },
+          side, [image], requestedCaseLabel: "1-1");
+
+      var before = Analyze(end + 1);
+      Assert.IsTrue(before.Succeeded, before.Message);
+      var layout = before.LayoutAnalysis!.Layout!;
+      var plan = before.Steps.Single().Plan;
+      var tail = plan.Insertions.Single();
+      var applied = ExcelAutomaticPlacementService.ResolveAppliedInsertion(
+        layout.EndRow, tail, layout.CanDeleteTrailingRows);
+      Assert.AreEqual(end + 1, applied.AtRow);
+      Assert.AreEqual(Math.Max(end, plan.EndRow) + 4 - end, applied.Count);
+
+      // Only the next anchor shifts. Moving the marker too would require another expansion.
+      var after = Analyze(end + 1 + applied.Count);
+      Assert.IsTrue(after.Succeeded, after.Message);
+      Assert.IsEmpty(after.Steps.Single().Plan.Insertions);
+      Assert.AreEqual(plan.StartRow, after.Steps.Single().Plan.StartRow);
+
+      var final = ExcelAutomaticPlacementService.ResolveAppliedInsertion(end, tail, hasNextCase: false);
+      Assert.AreEqual(end, final.AtRow);
+      var gap = tail with { AtRow = end - 1 };
+      Assert.AreEqual(gap, ExcelAutomaticPlacementService.ResolveAppliedInsertion(end, gap, hasNextCase: false));
+    }
+  }
+
   private static SheetSnapshot Snapshot(IReadOnlyList<CaseAnchorSignal> anchors, bool both = true) =>
     new("Evidence", new(1, 1), 1, 65, 1, 32, false, false,
       new(1, 65, 65, 3, 32, anchors, [], [], both ? [18] : []) { NewHeaderColumns = [3] },

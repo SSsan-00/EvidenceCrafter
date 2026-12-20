@@ -25,7 +25,9 @@ public static class CaseAnchorNormalizer
         continue;
       }
 
-      confirmed.Add(anchor with { ColumnAValue = major, ColumnBValue = minor });
+      confirmed.Add(major == anchor.ColumnAValue && minor == anchor.ColumnBValue
+        ? anchor
+        : anchor with { ColumnAValue = major, ColumnBValue = minor });
     }
 
     return confirmed.ToArray();
@@ -50,6 +52,8 @@ public static class CaseAnchorNormalizer
 
   private static string? NormalizeNumber(string? value)
   {
+    // ASCII digits are already in Form KC, including any leading zeroes.
+    if (!string.IsNullOrEmpty(value) && !value.AsSpan().ContainsAnyExceptInRange('0', '9')) return value;
     var number = value?.Normalize(NormalizationForm.FormKC).Trim();
     return !string.IsNullOrEmpty(number) && number.All(char.IsAsciiDigit) ? number : null;
   }
