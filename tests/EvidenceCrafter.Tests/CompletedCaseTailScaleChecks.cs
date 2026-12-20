@@ -80,4 +80,27 @@ public sealed partial class ExcelSessionCatalogIntegrationTests
       }
     });
   }
+  [TestMethod]
+  [TestCategory("ExcelIntegration")]
+  public void ShapeCoverage_TallOverlapsAndShortBandsMatchLiveExcelRows()
+  {
+    RunSupervisedScenario(Scenario.SameSidePerformance, (sheet, _, _) =>
+    {
+      SetRangeProperty(sheet, "A1:AF120", "RowHeight", 15);
+      var shapes = GetRequiredProperty(sheet, "Shapes");
+      try
+      {
+        foreach (var (start, end) in new[] { (12, 55), (4, 47), (58, 59), (82, 84) })
+        {
+          var shape = InvokeMethod(shapes, "AddShape", 1, 85f, (start - 1) * 15f + 1f,
+            10f, (end - start + 1) * 15f - 2f)!;
+          Release(shape);
+        }
+        var protectedRows = ExcelRowMutationService.ReadRowsWithShapesCore(sheet, 6, 60, null, null, allowEnumeration: false);
+        Assert.IsTrue(protectedRows.SetEquals(Enumerable.Range(6, 50).Concat([58, 59])));
+      }
+      finally { Release(shapes); }
+    });
+  }
+
 }
