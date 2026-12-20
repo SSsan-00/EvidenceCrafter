@@ -630,51 +630,6 @@ public sealed class ExcelImagePlacementService
     }
   }
 
-  private static object ResolveWorksheet(
-    object application,
-    object workbook,
-    string worksheetName,
-    out string resolvedName)
-  {
-    if (string.Equals(worksheetName, "ActiveSheet", StringComparison.OrdinalIgnoreCase))
-    {
-      var activeSheet = GetRequiredProperty(application, "ActiveSheet");
-      try
-      {
-        resolvedName = Convert.ToString(GetRequiredProperty(activeSheet, "Name"), CultureInfo.CurrentCulture) ??
-          throw new InvalidOperationException("The active Excel sheet has no name.");
-        return activeSheet;
-      }
-      catch
-      {
-        ComRelease.Release(activeSheet);
-        throw;
-      }
-    }
-
-    var worksheets = GetRequiredProperty(workbook, "Worksheets");
-    try
-    {
-      var worksheet = InvokeProperty(worksheets, "Item", worksheetName) ??
-        throw new InvalidOperationException($"Worksheet was not found: {worksheetName}");
-      try
-      {
-        resolvedName = Convert.ToString(GetRequiredProperty(worksheet, "Name"), CultureInfo.CurrentCulture) ??
-          throw new InvalidOperationException("The selected Excel sheet has no name.");
-        return worksheet;
-      }
-      catch
-      {
-        ComRelease.Release(worksheet);
-        throw;
-      }
-    }
-    finally
-    {
-      ComRelease.Release(worksheets);
-    }
-  }
-
   private static CellReference ReadCellReference(object cell) =>
     new(
       Convert.ToInt32(GetRequiredProperty(cell, "Row"), CultureInfo.InvariantCulture),

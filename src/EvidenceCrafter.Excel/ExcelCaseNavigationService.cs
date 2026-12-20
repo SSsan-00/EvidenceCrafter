@@ -24,8 +24,9 @@ public sealed class ExcelCaseNavigationService
     {
       return CaseNavigationResult.Failed("Case移動はSTAスレッドで実行する必要があります。");
     }
-    if (!string.IsNullOrWhiteSpace(currentCaseLabel) &&
-      ExcelAutomaticPlacementService.NormalizeCaseLabel(currentCaseLabel) is null)
+    var hasLabel = !string.IsNullOrWhiteSpace(currentCaseLabel);
+    var normalizedLabel = hasLabel ? ExcelAutomaticPlacementService.NormalizeCaseLabel(currentCaseLabel!) : null;
+    if (hasLabel && normalizedLabel is null)
     {
       return CaseNavigationResult.Failed("CaseはX-X形式で入力してください（例: 1-2）。");
     }
@@ -43,12 +44,11 @@ public sealed class ExcelCaseNavigationService
       return CaseNavigationResult.Failed("Case番号・新／旧ヘッダーから配置先を解析できません。");
     }
     if (blocks[0].Layout.Kind == SideLayoutKind.NewOnly) currentSide = EvidenceSide.New;
-    if (!string.IsNullOrWhiteSpace(currentCaseLabel) && !blocks.Any(block =>
-      ExcelAutomaticPlacementService.FormatCaseLabel(block.Anchor) == ExcelAutomaticPlacementService.NormalizeCaseLabel(currentCaseLabel)))
+    var currentIndex = FindCurrentIndex(blocks, snapshot.ActiveCell.Row, normalizedLabel, currentSide);
+    if (currentIndex < 0)
     {
       return CaseNavigationResult.Failed("指定Caseが見つかりません。配置先を確認してください。");
     }
-    var currentIndex = FindCurrentIndex(blocks, snapshot, currentCaseLabel, currentSide);
     var step = direction is CaseNavigationDirection.Previous ? -1 : 1;
     var targetIndex = currentIndex + step;
     Block? block = targetIndex >= 0 && targetIndex < blocks.Length ? blocks[targetIndex] : null;
@@ -159,29 +159,26 @@ public sealed class ExcelCaseNavigationService
       : names.Skip(index + 1).Take(1).ToArray();
   }
 
-  private static int FindCurrentIndex(
-    IReadOnlyList<Block> blocks,
-    SheetSnapshot snapshot,
-    string? currentCaseLabel,
+  internal static int FindCurrentIndex(
+    Block[] blocks,
+    int activeRow,
+    string? normalizedLabel,
     EvidenceSide currentSide)
   {
-    var normalizedCaseLabel = string.IsNullOrWhiteSpace(currentCaseLabel)
-      ? null
-      : ExcelAutomaticPlacementService.NormalizeCaseLabel(currentCaseLabel);
-    var index = normalizedCaseLabel is not null
-      ? Array.FindIndex(blocks.ToArray(), block =>
-        string.Equals(
-          ExcelAutomaticPlacementService.FormatCaseLabel(block.Anchor),
-          normalizedCaseLabel,
-          StringComparison.OrdinalIgnoreCase) &&
-        block.Side == currentSide)
-      : -1;
-    if (index >= 0)
+    if (normalizedLabel is not null)
     {
-      return index;
+      var foundLabel = false;
+      for (var i = 0; i < blocks.Length; i++)
+      {
+        if (ExcelAutomaticPlacementService.FormatCaseLabel(blocks[i].Anchor) != normalizedLabel) continue;
+        if (blocks[i].Side == currentSide) return i;
+        foundLabel = true;
+      }
+      // An explicit missing CASE must never fall back to the active row.
+      if (!foundLabel) return -1;
     }
 
-    index = Array.FindLastIndex(blocks.ToArray(), block => block.Anchor.Row <= snapshot.ActiveCell.Row && block.Side == currentSide);
+    var index = Array.FindLastIndex(blocks, block => block.Anchor.Row <= activeRow && block.Side == currentSide);
     return index >= 0 ? index : 0;
   }
 

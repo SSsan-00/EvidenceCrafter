@@ -11,6 +11,59 @@ namespace EvidenceCrafter.Tests;
 public sealed class RowSafetyReadTests
 {
   [TestMethod]
+  [DataRow(0)]
+  [DataRow(1)]
+  [DataRow(3)]
+  public void CaseTailNames_CaptureByIndexAndRestoreByNameAfterReordering(int count)
+  {
+    const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+    var capture = typeof(ExcelRowMutationService).GetMethod("CaptureNameMap", flags)!;
+    var restore = typeof(ExcelRowMutationService).GetMethod("RestoreNameMap", flags)!;
+    (string Key, string Formula)[] definitions =
+    [
+      ("Evidence!Print_Area", "=Evidence!$A$1:$AF$18"),
+      ("TailMarker", "=Evidence!$C$16"),
+      ("'別 紙'!TailMarker", "='別 紙'!$C$16"),
+    ];
+    var expected = definitions.Take(count).ToDictionary(d => d.Key, d => d.Formula);
+    for (var removed = 0; removed < 1 << count; removed++)
+    {
+      var names = new WorkbookNames();
+      var workbook = new { Names = names };
+      foreach (var (key, formula) in expected) names.Add(key, formula);
+      var saved = (Dictionary<string, string>)capture.Invoke(null, [workbook])!;
+      CollectionAssert.AreEquivalent(expected.ToArray(), saved.ToArray());
+
+      // A deletion can change the surviving references and their ordinal positions.
+      for (var i = count - 1; i >= 0; i--)
+      {
+        if ((removed & (1 << i)) != 0) names.Entries.RemoveAt(i);
+        else names.Entries[i].RefersTo = "=#REF!";
+      }
+      names.Entries.Reverse();
+      restore.Invoke(null, [workbook, saved]);
+      var actual = names.Entries.ToDictionary(n => n.Name, n => n.RefersTo);
+      CollectionAssert.AreEquivalent(expected.ToArray(), actual.ToArray(), $"removed={removed}");
+    }
+  }
+
+  // Names.Item is a method. A C# indexer would mask the original dispatch error.
+  private sealed class WorkbookNames
+  {
+    public List<DefinedName> Entries { get; } = [];
+    public int Count => Entries.Count;
+    public DefinedName Item(int index) => Entries[index - 1];
+    public DefinedName? Item(string key) => Entries.SingleOrDefault(n => n.Name == key);
+    public void Add(string key, string formula) => Entries.Add(new(key, formula));
+  }
+
+  private sealed class DefinedName(string name, string formula)
+  {
+    public string Name { get; } = name;
+    public string RefersTo { get; set; } = formula;
+  }
+
+  [TestMethod]
   public void RowContentReadFailure_PreventsDeletion()
   {
     var read = typeof(ExcelRowMutationService).GetMethod("HasAnyCellContent", BindingFlags.Static | BindingFlags.NonPublic)!;
